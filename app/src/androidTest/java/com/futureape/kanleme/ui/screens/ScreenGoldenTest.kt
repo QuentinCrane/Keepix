@@ -34,6 +34,7 @@ import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.futureape.kanleme.MainActivity
+import com.futureape.kanleme.R
 import com.futureape.kanleme.data.local.AppDatabase
 import com.futureape.kanleme.di.AppModule
 import com.futureape.kanleme.data.settings.ThemeMode
@@ -260,7 +261,7 @@ class ScreenGoldenTest {
         AchievementsScreen(viewModel = viewModel, onBack = {})
     }
 
-    private fun assertAnnualReportGolden(surface: String, theme: String, themeMode: ThemeMode) = assertScreenGolden("annual_report", surface, theme, themeMode, readyText = InstrumentationRegistry.getInstrumentation().targetContext.getString(com.futureape.kanleme.R.string.annual_report_title, 2026)) { viewModel ->
+    private fun assertAnnualReportGolden(surface: String, theme: String, themeMode: ThemeMode) = assertScreenGolden("annual_report", surface, theme, themeMode, readyText = InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.annual_report_title, 2026)) { viewModel ->
         AnnualReportScreen(viewModel = viewModel, currentYear = 2026, onBack = {})
     }
 
@@ -298,6 +299,13 @@ class ScreenGoldenTest {
         composeRule.waitForIdle()
         readyText?.let { text ->
             composeRule.waitUntil(10_000) { composeRule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+            composeRule.waitForIdle()
+        }
+        if (screen == "achievements") {
+            val loadingSummary = targetContext.getString(R.string.achievements_hero_summary, 0, 0, 0)
+            composeRule.waitUntil(30_000) {
+                composeRule.onAllNodesWithText(loadingSummary).fetchSemanticsNodes().isEmpty()
+            }
             composeRule.waitForIdle()
         }
         val actual = composeRule.onNodeWithTag("screen-golden-root").captureToImage().asAndroidBitmap()
