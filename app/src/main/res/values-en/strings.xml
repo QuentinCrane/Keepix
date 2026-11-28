@@ -758,4 +758,6 @@
         <item>8. Trash and undo||Use undo first after a mistake. |Trash items can be restored or permanently deleted; confirm permanent deletion carefully.</item>
         <item>9. Common questions||The queue is buffered and is not the total gallery count. |Refresh the library and check exclusions when media is missing. |Re-enter the page after changing dark-mode contrast.</item>
     </string-array>
+    <string name="home_open_photo_queue">Review photos</string>
+    <string name="home_open_video_queue">Review videos</string>
 </resources>

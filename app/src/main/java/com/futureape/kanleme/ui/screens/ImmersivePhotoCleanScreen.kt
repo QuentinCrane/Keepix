@@ -23,6 +23,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.background
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
@@ -57,6 +58,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
@@ -192,21 +194,16 @@ internal fun ImmersivePhotoCleanContent(
     val runtimePolicy = settings.toPhotoCleanRuntimePolicy()
     var entered by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { entered = true }
-    val enterScale by animateFloatAsState(
-        targetValue = if (!runtimePolicy.animateEntry || entered) 1f else 0.96f,
-        animationSpec = tween(360, easing = FastOutSlowInEasing),
-        label = "photo_clean_enter_scale",
-    )
-    val enterOffsetY by animateFloatAsState(
-        targetValue = if (!runtimePolicy.animateEntry || entered) 0f else 30f,
-        animationSpec = tween(360, easing = FastOutSlowInEasing),
-        label = "photo_clean_enter_y",
+    val entry by animateFloatAsState(
+        targetValue = if (!runtimePolicy.animateEntry || entered) 1f else 0f,
+        animationSpec = tween(240, easing = FastOutSlowInEasing),
+        label = "photo clean entry",
     )
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (runtimePolicy.showImmersiveBackground) {
             Crossfade(
                 targetState = currentPhoto,
-                animationSpec = tween(durationMillis = 520),
+                animationSpec = tween(durationMillis = 220),
                 label = "keepix_photo_background",
             ) { photo ->
                 val backgroundModel = remember(photo.mediaStoreId, photo.updatedAt) {
@@ -359,9 +356,9 @@ internal fun ImmersivePhotoCleanContent(
                             .padding(top = 62.dp, bottom = if (focusMode) 46.dp else 146.dp)
                     })
                         .graphicsLayer {
-                            scaleX = enterScale
-                            scaleY = enterScale
-                            translationY = enterOffsetY
+                            scaleX = 0.98f + entry * 0.02f
+                            scaleY = scaleX
+                            translationY = (1f - entry) * 16.dp.toPx()
                         }
                         .semantics(mergeDescendants = true) {
                             role = Role.Button
@@ -1250,7 +1247,7 @@ private fun normalizeMediaMillis(value: Long): Long {
 private fun KeepixTopPill(label: String, trailing: String, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        modifier = Modifier.height(38.dp).morphAnchor("date:" + label, 19.dp, icon = Icons.Rounded.CalendarMonth),
+        modifier = Modifier.heightIn(min = 48.dp).morphAnchor("date:" + label, 19.dp, icon = Icons.Rounded.CalendarMonth),
         shape = RoundedCornerShape(999.dp),
         color = Color.White.copy(alpha = 0.13f),
         contentColor = Color.White,
@@ -1279,13 +1276,14 @@ private fun KeepixProgressBar(progress: Float) {
     Box(
         modifier = Modifier
             .width(156.dp)
+            .progressSemantics(progress.coerceIn(0f, 1f))
             .height(5.dp)
             .background(Color.White.copy(alpha = 0.18f), RoundedCornerShape(999.dp)),
     ) {
         Box(
             Modifier
                 .fillMaxHeight()
-                .fillMaxWidth(progress.coerceIn(0.06f, 1f))
+                .fillMaxWidth(progress.coerceIn(0f, 1f))
                 .background(Color.White.copy(alpha = 0.92f), RoundedCornerShape(999.dp)),
         )
     }
@@ -1327,7 +1325,7 @@ private fun KeepixBottomInfoBar(
     val place = photo.locationName?.takeIf { it.isNotBlank() } ?: photo.folderName.ifBlank { stringResource(R.string.video_local_album) }
     val clickModifier = if (showFolder) Modifier.clickable(onClick = onClick) else Modifier
     Surface(
-        modifier = modifier.height(66.dp).morphAnchor("photo-folder:" + photo.id, 33.dp,
+        modifier = modifier.heightIn(min = 66.dp).morphAnchor("photo-folder:" + photo.id, 33.dp,
             color = Color(0xFF151515), icon = Icons.Rounded.Folder).then(clickModifier),
         shape = RoundedCornerShape(999.dp),
         color = Color(0xFF151515).copy(alpha = 0.82f),

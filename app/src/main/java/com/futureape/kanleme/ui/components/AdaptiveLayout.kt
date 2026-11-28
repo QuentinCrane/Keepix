@@ -18,7 +18,7 @@ fun AdaptiveCenter(
     content: @Composable () -> Unit,
 ) {
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        Box(Modifier.fillMaxWidth().widthIn(max = maxWidth)) {
+        Box(Modifier.widthIn(max = maxWidth).fillMaxWidth()) {
             content()
         }
     }

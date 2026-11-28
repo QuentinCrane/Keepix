@@ -758,4 +758,6 @@
         <item>8. 回收站與撤銷||誤操作後優先使用撤銷。|待刪內容可在回收站復原或永久刪除，永久刪除前請確認。</item>
         <item>9. 常見問題||佇列使用連續緩衝，不等於相簿總數。|媒體不顯示時重新整理媒體庫並檢查排除規則。|切換深色模式對比後重新進入頁面。</item>
     </string-array>
+    <string name="home_open_photo_queue">開始整理照片</string>
+    <string name="home_open_video_queue">開始整理影片</string>
 </resources>

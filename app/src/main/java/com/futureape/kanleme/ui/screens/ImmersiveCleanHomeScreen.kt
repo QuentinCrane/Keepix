@@ -16,11 +16,20 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
+import com.futureape.kanleme.ui.components.LocalMorphAnimationsEnabled
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
@@ -148,12 +157,20 @@ internal fun ImmersiveCleanHomeScreen(
     LaunchedEffect(menuExpanded) {
         if (!menuExpanded) menuPanel = KeepixMenuPanel.ROOT
     }
-    val previewContext = LocalContext.current
-    val previews = if (selectedIsPhoto) {
-        photos.take(3).map { KeepixPreviewItem(it.uri, it.displayName, false, photoDisplayAspectRatio(it, minRatio = 0.42f, maxRatio = 2.20f),
-            photoImageRequest(previewContext, it, "photo_fit", 1080, 1440)) }
-    } else {
-        videos.take(3).map { KeepixPreviewItem(it.uri, it.displayName, true, keepixPhotoAspectRatio(it.width, it.height)) }
+    val previews = remember(context, selectedIsPhoto, photos, videos) {
+        if (selectedIsPhoto) {
+            photos.take(3).map { photo ->
+                KeepixPreviewItem(
+                    photo.uri, photo.displayName, false,
+                    photoDisplayAspectRatio(photo, minRatio = 0.42f, maxRatio = 2.20f),
+                    photoImageRequest(context, photo, "photo_fit", 1080, 1440),
+                )
+            }
+        } else {
+            videos.take(3).map { video ->
+                KeepixPreviewItem(video.uri, video.displayName, true, keepixPhotoAspectRatio(video.width, video.height))
+            }
+        }
     }
     val canOpenDeck = if (selectedIsPhoto) {
         previews.isNotEmpty() || photoPreparing || dashboard.processedPhotoCount < dashboard.photoCount
@@ -162,7 +179,7 @@ internal fun ImmersiveCleanHomeScreen(
     }
     val heroUri = previews.firstOrNull()?.uri
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        if (heroUri != null) {
+        if (heroUri != null && LocalMorphAnimationsEnabled.current) {
             AsyncImage(
                 model = previews.firstOrNull()?.imageModel ?: ImageRequest.Builder(context)
                     .data(Uri.parse(heroUri))
@@ -196,14 +213,15 @@ internal fun ImmersiveCleanHomeScreen(
                 )
             )
         )
-        AdaptiveCenter(maxWidth = 760.dp) {
-            Box(Modifier.fillMaxSize()) {
+        AdaptiveCenter(Modifier.padding(start = contentPadding.calculateStartPadding(LocalLayoutDirection.current)), maxWidth = 760.dp) {
+            BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding()) {
+                val deckHeight = (maxHeight - contentPadding.calculateBottomPadding() - 84.dp).coerceIn(200.dp, 620.dp)
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = 22.dp,
                         end = 22.dp,
-                        top = 58.dp,
+                        top = 16.dp,
                         bottom = contentPadding.calculateBottomPadding(),
                     ),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -228,6 +246,7 @@ internal fun ImmersiveCleanHomeScreen(
                     item {
                         KeepixHomeDeck(
                             items = previews,
+                            height = deckHeight,
                             preparing = if (selectedIsPhoto) photoPreparing else videoPreparing,
                             selectedIsPhoto = selectedIsPhoto,
                             canOpen = canOpenDeck,
@@ -242,8 +261,9 @@ internal fun ImmersiveCleanHomeScreen(
                     alignment = Alignment.TopStart,
                     onDismiss = { menuExpanded = false },
                     modifier = Modifier
-                        .padding(start = 22.dp, top = 58.dp)
-                        .fillMaxWidth(0.70f),
+                        .padding(start = 22.dp, end = 22.dp, top = 16.dp, bottom = contentPadding.calculateBottomPadding())
+                        .widthIn(max = 360.dp)
+                        .fillMaxWidth(),
                 ) {
                     KeepixQueueMenu(
                         modifier = Modifier.fillMaxWidth(),
@@ -383,7 +403,7 @@ private fun KeepixQueueMenu(
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
         shadowElevation = 12.dp,
     ) {
-        Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(
                 modifier = Modifier
                     .height(50.dp)
@@ -418,7 +438,7 @@ private fun KeepixQueueMenu(
                 expanded = panel == KeepixMenuPanel.RANGE,
                 onClick = { togglePanel(KeepixMenuPanel.RANGE) },
             )
-            AnimatedVisibility(visible = panel == KeepixMenuPanel.RANGE) {
+            androidx.compose.animation.AnimatedVisibility(visible = panel == KeepixMenuPanel.RANGE) {
                 KeepixChoiceList(
                     options = listOf("all", "year", "month", "seven_days", "today_history").map { it to dateModeMenuLabel(it) },
                     selected = activeDateMode,
@@ -438,7 +458,7 @@ private fun KeepixQueueMenu(
                 expanded = panel == KeepixMenuPanel.SORT,
                 onClick = { togglePanel(KeepixMenuPanel.SORT) },
             )
-            AnimatedVisibility(visible = panel == KeepixMenuPanel.SORT) {
+            androidx.compose.animation.AnimatedVisibility(visible = panel == KeepixMenuPanel.SORT) {
                 KeepixChoiceList(
                     options = listOf(
                         "random" to stringResource(R.string.immersive_sort_random),
@@ -457,7 +477,7 @@ private fun KeepixQueueMenu(
                 expanded = panel == KeepixMenuPanel.BATCH,
                 onClick = { togglePanel(KeepixMenuPanel.BATCH) },
             )
-            AnimatedVisibility(visible = panel == KeepixMenuPanel.BATCH) {
+            androidx.compose.animation.AnimatedVisibility(visible = panel == KeepixMenuPanel.BATCH) {
                 KeepixBatchSlider(
                     value = activeBatch,
                     onSelect = { size -> if (selectedIsPhoto) onPhotoBatch(size) else onVideoBatch(size) },
@@ -533,13 +553,13 @@ private fun KeepixMenuRow(
         contentColor = Color.White,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+            modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 11.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(if (selected) "✓" else "", modifier = Modifier.width(16.dp), style = MaterialTheme.typography.titleMedium, color = Color.White)
             Icon(icon, contentDescription = null, modifier = Modifier.size(21.dp), tint = Color.White.copy(alpha = 0.88f))
-            Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             if (value != null) {
                 Text(value, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.62f), maxLines = 1)
             }
@@ -596,6 +616,7 @@ private fun KeepixHomeCircle(icon: ImageVector, onClick: () -> Unit) {
 @Composable
 private fun KeepixHomeDeck(
     items: List<KeepixPreviewItem>,
+    height: Dp,
     preparing: Boolean,
     selectedIsPhoto: Boolean,
     canOpen: Boolean,
@@ -603,45 +624,30 @@ private fun KeepixHomeDeck(
     onClick: () -> Unit,
 ) {
     val deckClickSource = remember { MutableInteractionSource() }
-    val density = LocalDensity.current
     val visibleItems = items.take(3)
-    val visibleKey = visibleItems.joinToString("|") { it.uri }
-    // Keep the source card's settled position across navigation so photo-screen
-    // shared transitions can collapse back to the exact place they expanded from.
-    var lastAnimatedKey by rememberSaveable { mutableStateOf<String?>(null) }
-    val deckEntryStartPx = with(density) { 420.dp.toPx() }
-    val deckEntryOffsets = remember(visibleKey, deckEntryStartPx) {
-        val initialOffset = if (lastAnimatedKey == visibleKey) 0f else deckEntryStartPx
-        List(3) { Animatable(initialOffset) }
+    val topUri = visibleItems.firstOrNull()?.uri
+    var lastTopUri by rememberSaveable { mutableStateOf<String?>(null) }
+    val motionEnabled = animateEntry && LocalMorphAnimationsEnabled.current
+    val entry = remember(topUri) {
+        Animatable(if (motionEnabled && topUri != lastTopUri) 0f else 1f)
     }
-    LaunchedEffect(visibleKey, animateEntry) {
-        if (visibleItems.isNotEmpty() && lastAnimatedKey != visibleKey) {
-            lastAnimatedKey = visibleKey
-            if (animateEntry) {
-                deckEntryOffsets.forEachIndexed { index, offset ->
-                    launch {
-                        kotlinx.coroutines.delay(index * 75L)
-                        offset.animateTo(
-                            targetValue = 0f,
-                            animationSpec = tween(540, easing = FastOutSlowInEasing),
-                        )
-                    }
-                }
-            } else {
-                deckEntryOffsets.forEach { it.snapTo(0f) }
-            }
-        }
+    LaunchedEffect(topUri, motionEnabled) {
+        if (topUri != null) lastTopUri = topUri
+        if (motionEnabled) entry.animateTo(1f, tween(280, easing = FastOutSlowInEasing))
+        else entry.snapTo(1f)
     }
+    val actionLabel = stringResource(if (selectedIsPhoto) R.string.home_open_photo_queue else R.string.home_open_video_queue)
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(650.dp)
+            .height(height)
             .clickable(
                 interactionSource = deckClickSource,
                 indication = null,
-                onClick = {
-                    if (canOpen) onClick()
-                },
+                enabled = canOpen,
+                role = Role.Button,
+                onClickLabel = actionLabel,
+                onClick = onClick,
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -649,7 +655,7 @@ private fun KeepixHomeDeck(
             Box(
                 Modifier
                     .fillMaxWidth(0.88f)
-                    .height(500.dp),
+                    .fillMaxSize(),
                 contentAlignment = Alignment.Center,
             ) {
                 if (preparing) {
@@ -672,31 +678,32 @@ private fun KeepixHomeDeck(
                 }
             }
         } else {
-            val rotations = listOf(6f, -7f, 9f)
-            val offsetsX = listOf(18.dp, -78.dp, 86.dp)
-            val offsetsY = listOf(-8.dp, 76.dp, 118.dp)
-            val fills = listOf(0.88f, 0.84f, 0.78f)
+            val rotations = listOf(-2f, -6f, 7f)
+            val offsetsX = listOf(0.dp, -20.dp, 24.dp)
+            val offsetsY = listOf(-8.dp, 12.dp, 20.dp)
+            val fills = listOf(0.84f, 0.80f, 0.78f)
             visibleItems.reversed().forEachIndexed { reversedIndex, item ->
                 val originalIndex = visibleItems.lastIndex - reversedIndex
                 val isTop = originalIndex == 0
                 val shape = RoundedCornerShape(22.dp)
-                val entryStart = deckEntryStartPx + originalIndex * with(density) { 42.dp.toPx() }
-                val entryOffset = deckEntryOffsets.getOrNull(originalIndex)?.value ?: 0f
-                val entryProgress = (1f - entryOffset / entryStart.coerceAtLeast(1f)).coerceIn(0f, 1f)
                 val context = LocalContext.current
-                val cardImage = item.imageModel ?: ImageRequest.Builder(context)
-                    .data(Uri.parse(item.uri)).memoryCacheKey(item.uri + "#home_deck")
-                    .diskCacheKey(item.uri).placeholderMemoryCacheKey(item.uri + "#home_deck")
-                    .size(900, 1200).crossfade(false).build()
+                val cardImage = remember(context, item) {
+                    item.imageModel ?: ImageRequest.Builder(context)
+                        .data(Uri.parse(item.uri)).memoryCacheKey(item.uri + "#home_deck")
+                        .diskCacheKey(item.uri).placeholderMemoryCacheKey(item.uri + "#home_deck")
+                        .size(900, 1200).crossfade(false).build()
+                }
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .fillMaxWidth(fills.getOrElse(originalIndex) { if (isTop) 0.86f else 0.90f })
+                        .widthIn(max = height * 0.80f * item.aspectRatio)
+                        .fillMaxWidth(fills[originalIndex])
                         .aspectRatio(item.aspectRatio)
                         .graphicsLayer {
-                            rotationZ = rotations.getOrElse(originalIndex) { 0f }
-                            translationX = offsetsX.getOrElse(originalIndex) { 0.dp }.toPx()
-                            translationY = offsetsY.getOrElse(originalIndex) { 0.dp }.toPx() + entryOffset
+                            val entryProgress = entry.value
+                            rotationZ = rotations[originalIndex]
+                            translationX = offsetsX[originalIndex].toPx()
+                            translationY = offsetsY[originalIndex].toPx() + (1f - entryProgress) * 28.dp.toPx()
                             alpha = entryProgress
                             val baseScale = if (isTop) 1f else 0.96f
                             val entryScale = 0.92f + entryProgress * 0.08f
@@ -732,8 +739,17 @@ private fun KeepixHomeDeck(
                 }
             }
         }
+        if (canOpen && (visibleItems.isNotEmpty() || !preparing)) {
+            Surface(
+                modifier = Modifier.align(Alignment.BottomCenter),
+                shape = CircleShape,
+                color = Color(0xEF20242B),
+                contentColor = Color.White,
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f)),
+            ) {
+                Text(actionLabel, Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                    style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
 }
-}
-
-
-

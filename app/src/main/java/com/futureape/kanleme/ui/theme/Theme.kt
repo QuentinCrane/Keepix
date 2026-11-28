@@ -8,6 +8,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import com.futureape.kanleme.data.settings.ThemeMode
@@ -16,11 +17,11 @@ private val LightAccent = Color(0xFFC7ECFE)
 private val LightAccentInk = Color(0xFF256E8E)
 
 private fun lightScheme(primary: Color) = lightColorScheme(
-    primary = LightAccentInk,
+    primary = if (primary == LightAccent) LightAccentInk else lerp(primary, Color(0xFF123749), 0.72f),
     onPrimary = Color.White,
-    primaryContainer = LightAccent,
+    primaryContainer = primary,
     onPrimaryContainer = Color(0xFF103548),
-    secondary = LightAccent,
+    secondary = primary,
     onSecondary = Color(0xFF103548),
     secondaryContainer = Color(0xFFEAF8FF),
     onSecondaryContainer = Color(0xFF263F4D),
@@ -41,9 +42,9 @@ private fun lightScheme(primary: Color) = lightColorScheme(
 )
 
 private fun darkScheme(primary: Color) = darkColorScheme(
-    primary = Color(0xFF8BD4FF),
+    primary = if (primary == LightAccent) Color(0xFF8BD4FF) else primary,
     onPrimary = Color(0xFF001925),
-    primaryContainer = Color(0xFF093246),
+    primaryContainer = lerp(primary, Color(0xFF092431), 0.92f),
     onPrimaryContainer = Color(0xFFE2F6FF),
     secondary = Color(0xFF9FD7F4),
     onSecondary = Color(0xFF001925),

@@ -995,10 +995,11 @@ private fun ThinVideoScrubber(
     onValueChangeFinished: () -> Unit,
 ) {
     var dragging by remember { mutableStateOf(false) }
-    val animatedProgress by animateFloatAsState(
+    val playbackProgress by animateFloatAsState(
         targetValue = progress.coerceIn(0f, 1f),
         label = "thin_video_scrubber",
     )
+    val animatedProgress = if (dragging) progress.coerceIn(0f, 1f) else playbackProgress
     val progressDescription = stringResource(R.string.a11y_video_progress)
     val progressStateDescription = stringResource(
         R.string.a11y_video_progress_percent,
@@ -1007,12 +1008,12 @@ private fun ThinVideoScrubber(
     val seekBackActionLabel = stringResource(R.string.a11y_video_seek_back)
     val seekForwardActionLabel = stringResource(R.string.a11y_video_seek_forward)
     fun adjustProgress(delta: Float) {
-        onValueChange((animatedProgress + delta).coerceIn(0f, 1f))
+        onValueChange((progress + delta).coerceIn(0f, 1f))
         onValueChangeFinished()
     }
     Canvas(
         modifier = modifier
-            .height(22.dp)
+            .height(48.dp)
             .semantics {
                 contentDescription = progressDescription
                 stateDescription = progressStateDescription
@@ -1130,13 +1131,13 @@ private fun ReelActionRail(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(999.dp),
-        color = Color.Black.copy(alpha = 0.16f),
+        color = Color(0xC21A1D23),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f)),
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 5.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             ReelUndoButton(
                 count = sessionActionCount,
@@ -1156,7 +1157,7 @@ private fun ReelActionRail(
 private fun VideoDisplayModeRailButton(displayMode: VideoDisplayMode, onClick: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Surface(
-            modifier = Modifier.size(44.dp).focusable(),
+            modifier = Modifier.size(48.dp),
             shape = RoundedCornerShape(999.dp),
             color = Color.White.copy(alpha = 0.12f),
             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
@@ -1186,7 +1187,7 @@ private fun ReelUndoButton(
     onClick: () -> Unit,
 ) {
     Surface(
-        modifier = Modifier.size(44.dp),
+        modifier = Modifier.size(48.dp),
         shape = RoundedCornerShape(999.dp),
         color = Color.White.copy(alpha = 0.12f),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
@@ -1220,7 +1221,7 @@ private fun ReelRailButton(
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box {
             Surface(
-                modifier = Modifier.size(44.dp).focusable(),
+                modifier = Modifier.size(48.dp),
                 shape = RoundedCornerShape(999.dp),
                 color = Color.White.copy(alpha = 0.12f),
                 border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),

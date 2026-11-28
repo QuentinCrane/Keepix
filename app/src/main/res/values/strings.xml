@@ -768,4 +768,6 @@
         <item>8. 回收站与撤销||误操作后优先使用撤销。|待删内容可在回收站恢复或永久删除，永久删除前请确认。</item>
         <item>9. 常见问题||队列数量不是相册总数，因为整理页使用连续缓冲并自动补充。|图片不显示时刷新媒体库并检查排除规则。|深色模式对比度异常时切换主题后重新进入页面。</item>
     </string-array>
+    <string name="home_open_photo_queue">开始整理照片</string>
+    <string name="home_open_video_queue">开始整理视频</string>
 </resources>

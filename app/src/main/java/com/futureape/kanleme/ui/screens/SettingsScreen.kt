@@ -31,6 +31,9 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -1375,20 +1378,12 @@ private fun SegmentButton(text: String, selected: Boolean, modifier: Modifier = 
         animationSpec = tween(180, easing = FastOutSlowInEasing),
         label = "settings_segment_content",
     )
-    val scale by animateFloatAsState(
-        targetValue = if (selected) 1f else 0.985f,
-        animationSpec = tween(180, easing = FastOutSlowInEasing),
-        label = "settings_segment_scale",
-    )
     Box(
         modifier = modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
             .clip(RoundedCornerShape(999.dp))
             .background(backgroundColor)
-            .clickable(onClick = onClick)
+            .selectable(selected = selected, role = androidx.compose.ui.semantics.Role.Tab, onClick = onClick)
+            .heightIn(min = 48.dp)
             .padding(vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -2027,7 +2022,7 @@ private fun SettingsRow(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     title,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = if (iosStyle) FontWeight.SemiBold else FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -2038,7 +2033,6 @@ private fun SettingsRow(
                     subtitle,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
                 )
             }
         }
@@ -2088,7 +2082,7 @@ private fun SettingsSwitchRow(
             .padding(horizontal = if (iosStyle) 0.dp else 10.dp, vertical = if (iosStyle) 0.dp else 4.dp)
             .clip(RoundedCornerShape(if (iosStyle) 0.dp else 20.dp))
             .background(rowBackground)
-            .clickable { onCheckedChange(!checked) }
+            .toggleable(value = checked, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onCheckedChange)
             .padding(horizontal = if (iosStyle) 18.dp else 12.dp, vertical = if (iosStyle) if (showIcon) 14.dp else 16.dp else if (showIcon) 11.dp else 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (iosStyle) 14.dp else 12.dp),
@@ -2098,7 +2092,7 @@ private fun SettingsSwitchRow(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     title,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = if (iosStyle) FontWeight.SemiBold else FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -2109,11 +2103,10 @@ private fun SettingsSwitchRow(
                     subtitle,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
                 )
             }
         }
-        Switch(checked = checked, onCheckedChange = { onCheckedChange(it) }, colors = switchColors)
+        Switch(checked = checked, onCheckedChange = null, colors = switchColors)
     }
 }
 
@@ -2139,7 +2132,7 @@ private fun SettingsSegmentedRow(
             Column(Modifier.weight(1f)) {
                 Text(
                     title,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = if (iosStyle) FontWeight.SemiBold else FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -2147,7 +2140,6 @@ private fun SettingsSegmentedRow(
                     subtitle,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
                 )
             }
         }
@@ -2155,6 +2147,7 @@ private fun SettingsSegmentedRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
+                .selectableGroup()
                 .clip(RoundedCornerShape(999.dp))
                 .background(if (iosStyle) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.84f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.50f))
                 .padding(4.dp),
@@ -2164,7 +2157,7 @@ private fun SettingsSegmentedRow(
                 SegmentButton(
                     text = label,
                     selected = value == selectedValue,
-                    modifier = Modifier.width(86.dp),
+                    modifier = Modifier.widthIn(min = 86.dp).padding(horizontal = 2.dp),
                     onClick = { onSelected(value) },
                 )
             }
