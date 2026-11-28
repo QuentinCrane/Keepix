@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.Flow
 
 // Scope recovered from APK business keys and expanded to match the public feature docs.
 data class CleaningScope(
-    val dateMode: String = "all", // all, today, seven_days, month, year
+    val dateMode: String = "all", // Presets or a calendar selection.
     val folderPaths: Set<String> = emptySet(),
     val mediaType: String = "all", // all, normal, screenshot, selfie, motion, long, gif, raw
     val sortOrder: String = "random", // newest, random

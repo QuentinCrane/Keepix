@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -27,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,12 +40,17 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
+import androidx.compose.material3.DisplayMode
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,6 +58,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,8 +73,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.futureape.kanleme.data.repository.SwipeAction
+import com.futureape.kanleme.data.repository.PhotoDateRange
 import com.futureape.kanleme.R
 import com.futureape.kanleme.ui.util.formatSize
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.util.Calendar
 import java.util.Locale
 
@@ -145,6 +157,7 @@ fun OrganizerDatePickerAnimatedOverlay(
     currentMode: String,
     onApply: (String) -> Unit,
     onDismiss: () -> Unit,
+    allowCustomRange: Boolean = false,
 ) {
     MorphOverlay(
         visible = visible,
@@ -157,6 +170,7 @@ fun OrganizerDatePickerAnimatedOverlay(
             currentMode = currentMode,
             onApply = onApply,
             onDismiss = onDismiss,
+            allowCustomRange = allowCustomRange,
         )
     }
 }
@@ -168,13 +182,20 @@ fun OrganizerDatePickerOverlay(
     currentMode: String,
     onApply: (String) -> Unit,
     onDismiss: () -> Unit,
+    allowCustomRange: Boolean = false,
 ) {
     val now = remember { Calendar.getInstance() }
     val currentYear = remember { now.get(Calendar.YEAR) }
-    var selectedYear by remember(currentMode) { mutableIntStateOf(parseYear(currentMode) ?: currentYear) }
+    val existingRange = remember(currentMode) { PhotoDateRange.fromDateMode(currentMode) }
+    val initialYear = existingRange?.start?.year ?: parseYear(currentMode) ?: currentYear
+    val lastYear = maxOf(currentYear, initialYear, existingRange?.endInclusive?.year ?: currentYear)
+    val firstYear = if (allowCustomRange) PhotoDateRange.MIN_YEAR else minOf(currentYear - 14, initialYear)
+    var selectedYear by rememberSaveable(currentMode) { mutableIntStateOf(initialYear.coerceIn(firstYear, lastYear)) }
     val selectedMonths = remember(currentMode) { mutableStateListOf<String>().apply { addAll(parseMonths(currentMode)) } }
-    val years = remember(currentYear) { (currentYear downTo currentYear - 14).toList() }
+    val years = remember(firstYear, lastYear) { (lastYear downTo firstYear).toList() }
+    val yearGridState = rememberLazyGridState(initialFirstVisibleItemIndex = ((lastYear - selectedYear) / 4) * 4)
     val months = remember { (1..12).toList() }
+    var showCustomRange by rememberSaveable { mutableStateOf(false) }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -195,12 +216,14 @@ fun OrganizerDatePickerOverlay(
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.a11y_back))
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
                     Text(
                         organizerDateModeLabel(currentMode),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 TextButton(onClick = { onApply("all"); onDismiss() }) {
@@ -208,14 +231,25 @@ fun OrganizerDatePickerOverlay(
                 }
             }
 
-            Text(
-                stringResource(R.string.organizer_select_year),
-                modifier = Modifier.padding(top = 18.dp, bottom = 10.dp),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    stringResource(R.string.organizer_select_year),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                if (allowCustomRange) {
+                    TextButton(onClick = { showCustomRange = true }) {
+                        Text(stringResource(R.string.organizer_date_range))
+                    }
+                }
+            }
             LazyVerticalGrid(
                 columns = GridCells.Fixed(4),
+                state = yearGridState,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(188.dp),
@@ -347,6 +381,66 @@ fun OrganizerDatePickerOverlay(
                 Text(stringResource(R.string.organizer_confirm_months))
             }
         }
+    }
+    if (showCustomRange && allowCustomRange) {
+        OrganizerPhotoDateRangeDialog(
+            existingRange = existingRange,
+            selectedYear = selectedYear,
+            lastYear = lastYear,
+            onDismiss = { showCustomRange = false },
+            onConfirm = { range ->
+                showCustomRange = false
+                onApply(range.toDateMode())
+                onDismiss()
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OrganizerPhotoDateRangeDialog(
+    existingRange: PhotoDateRange?,
+    selectedYear: Int,
+    lastYear: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (PhotoDateRange) -> Unit,
+) {
+    fun LocalDate.utcMillis() = atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    fun Long.utcDate() = Instant.ofEpochMilli(this).atOffset(ZoneOffset.UTC).toLocalDate()
+
+    val state = rememberDateRangePickerState(
+        initialSelectedStartDateMillis = existingRange?.start?.utcMillis(),
+        initialSelectedEndDateMillis = existingRange?.endInclusive?.utcMillis(),
+        initialDisplayedMonthMillis = (existingRange?.start ?: LocalDate.of(selectedYear, 1, 1)).utcMillis(),
+        yearRange = PhotoDateRange.MIN_YEAR..lastYear,
+        initialDisplayMode = DisplayMode.Input,
+    )
+    val start = state.selectedStartDateMillis?.utcDate()
+    val end = state.selectedEndDateMillis?.utcDate()
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                enabled = start != null && end != null && start <= end,
+                onClick = { if (start != null && end != null) onConfirm(PhotoDateRange(start, end)) },
+            ) { Text(stringResource(R.string.organizer_confirm)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.organizer_cancel)) }
+        },
+    ) {
+        DateRangePicker(
+            state = state,
+            title = {
+                Text(
+                    stringResource(R.string.organizer_date_range),
+                    modifier = Modifier.padding(start = 24.dp, top = 16.dp, end = 24.dp),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            },
+            modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp),
+        )
     }
 }
 
@@ -487,6 +581,9 @@ fun organizerDateModeLabel(mode: String): String = when {
     mode == "seven_days" -> stringResource(R.string.organizer_date_recent_days, 7)
     mode == "month" -> stringResource(R.string.organizer_date_month)
     mode == "year" -> stringResource(R.string.organizer_date_year, Calendar.getInstance().get(Calendar.YEAR))
+    mode.startsWith(PhotoDateRange.PREFIX) -> PhotoDateRange.fromDateMode(mode)?.let { range ->
+        stringResource(R.string.organizer_date_range_value, range.start.toString(), range.endInclusive.toString())
+    } ?: stringResource(R.string.organizer_date_all)
     mode.startsWith("y:") -> mode.removePrefix("y:").toIntOrNull()?.let { stringResource(R.string.organizer_date_year, it) } ?: mode.removePrefix("y:")
     mode.startsWith("ym:") -> {
         val parts = mode.removePrefix("ym:").split("-")
@@ -510,6 +607,7 @@ fun actionFeedbackColor(action: SwipeAction?, fallback: Color): Color = when (ac
 private fun parseYear(mode: String): Int? = when {
     mode.startsWith("y:") -> mode.removePrefix("y:").toIntOrNull()
     mode.startsWith("ym:") -> mode.removePrefix("ym:").substringBefore("-").toIntOrNull()
+    mode.startsWith("d:") -> mode.removePrefix("d:").substringBefore("-").toIntOrNull()
     mode.startsWith("multiym:") -> mode.removePrefix("multiym:").substringBefore(",").substringBefore("-").toIntOrNull()
     else -> null
 }

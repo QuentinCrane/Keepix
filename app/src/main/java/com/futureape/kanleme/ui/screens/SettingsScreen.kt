@@ -4,8 +4,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.lazy.rememberLazyListState
 import com.futureape.kanleme.ui.components.LocalMorphRegistry
 import com.futureape.kanleme.ui.components.LocalMorphOwner
+import com.futureape.kanleme.ui.components.LocalMorphAnimationsEnabled
 import com.futureape.kanleme.ui.components.MorphRegistry
 import com.futureape.kanleme.ui.components.MorphDestination
+import com.futureape.kanleme.ui.components.MorphMotion
 import com.futureape.kanleme.ui.components.MorphPanel
 import com.futureape.kanleme.ui.components.morphAnchor
 import androidx.compose.animation.core.SeekableTransitionState
@@ -187,21 +189,24 @@ fun SettingsScreen(
         )
     }
     val page = runCatching { SettingsPage.valueOf(pageName) }.getOrDefault(SettingsPage.HOME)
+    val animationsEnabled = LocalMorphAnimationsEnabled.current
     val pageMorphs = remember { MorphRegistry() }
     val pageTransitionState = remember { SeekableTransitionState(page) }
     val pageTransition = rememberTransition(pageTransitionState, label = "settings_page_morph")
-    pageMorphs.navigateTo(pageTransitionState.targetState.name)
+    pageMorphs.navigateTo(page.name)
     val pageScrollStates = SettingsPage.entries.map { rememberLazyListState() }
     var customizeTab by rememberSaveable { mutableStateOf("photo") }
     var manualExcludePath by remember { mutableStateOf("") }
     var showAllFolderRules by remember { mutableStateOf(false) }
     var activeSheetName by rememberSaveable { mutableStateOf<String?>(null) }
     val activeSheet = activeSheetName?.let { runCatching { SettingsSheet.valueOf(it) }.getOrNull() }
+    var showPhotoDatePicker by rememberSaveable { mutableStateOf(false) }
 
-    PredictiveBackHandler(enabled = page != SettingsPage.HOME && activeSheet == null) { backEvents ->
+    PredictiveBackHandler(enabled = page != SettingsPage.HOME && activeSheet == null && !showPhotoDatePicker) { backEvents ->
         try {
-            backEvents.collect { event -> pageTransitionState.seekTo(event.progress, SettingsPage.HOME) }
-            pageTransitionState.animateTo(SettingsPage.HOME)
+            backEvents.collect { event ->
+                if (animationsEnabled) pageTransitionState.seekTo(event.progress, SettingsPage.HOME)
+            }
             pageName = SettingsPage.HOME.name
         } catch (_: CancellationException) {
             withContext(NonCancellable) { pageTransitionState.animateTo(page) }
@@ -225,12 +230,29 @@ fun SettingsScreen(
         ) {
             Box(Modifier.fillMaxSize()) {
                 pageTransition.AnimatedContent(
-                    transitionSpec = { EnterTransition.None.togetherWith(ExitTransition.None) },
+                    transitionSpec = {
+                        val returning = targetState == SettingsPage.HOME
+                        val hasAnchor = if (returning) pageMorphs.hasOrigin(targetState.name, initialState.name)
+                        else pageMorphs.hasOrigin(initialState.name, targetState.name)
+                        val enter = when {
+                            !animationsEnabled || returning || hasAnchor -> EnterTransition.None
+                            else -> fadeIn(tween(MorphMotion.PageMillis, easing = MorphMotion.Easing))
+                        }
+                        val exit = when {
+                            !animationsEnabled -> ExitTransition.None
+                            !returning && hasAnchor -> MorphMotion.anchoredExit()
+                            !returning -> ExitTransition.KeepUntilTransitionsFinished
+                            hasAnchor -> ExitTransition.None
+                            else -> fadeOut(tween(MorphMotion.PageMillis, easing = MorphMotion.Easing))
+                        }
+                        enter.togetherWith(exit).apply { targetContentZIndex = if (returning) -1f else 1f }
+                    },
                 ) { animatedPage ->
                     MorphDestination(animatedPage.name, this, MaterialTheme.colorScheme.background) {
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background)
                             .statusBarsPadding(),
                         state = pageScrollStates[animatedPage.ordinal],
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 34.dp),
@@ -264,6 +286,7 @@ fun SettingsScreen(
                                 onManualExcludeConsumed = { manualExcludePath = "" },
                                 goTo = { target -> haptics.tick(); goTo(target) },
                                 openSheet = { sheet -> haptics.tick(); activeSheetName = sheet.name },
+                                openPhotoDatePicker = { haptics.tick(); showPhotoDatePicker = true },
                                 onTick = { haptics.tick() },
                                 onSuccess = { haptics.success() },
                                 viewModel = viewModel,
@@ -284,6 +307,14 @@ fun SettingsScreen(
                 viewModel = viewModel,
             )
         }
+        OrganizerDatePickerAnimatedOverlay(
+            visible = showPhotoDatePicker,
+            title = stringResource(R.string.photo_date_filter_title),
+            currentMode = settings.photoDateMode,
+            onApply = { haptics.tick(); viewModel.setPhotoDateMode(it) },
+            onDismiss = { showPhotoDatePicker = false },
+            allowCustomRange = true,
+        )
     }
     }
 }
@@ -304,6 +335,7 @@ private fun SettingsPageContent(
     onManualExcludeConsumed: () -> Unit,
     goTo: (SettingsPage) -> Unit,
     openSheet: (SettingsSheet) -> Unit,
+    openPhotoDatePicker: () -> Unit,
     onTick: () -> Unit,
     onSuccess: () -> Unit,
     viewModel: KanlemeViewModel,
@@ -355,7 +387,23 @@ private fun SettingsPageContent(
             SettingsPage.ORGANIZE -> {
                 SectionTitle(stringResource(R.string.settings_photo_defaults))
                 SettingsGroup(listOf<@Composable () -> Unit>(
-                    { SettingsSegmentedRow(Icons.Rounded.CalendarToday, stringResource(R.string.settings_scope), organizerDateModeLabel(settings.photoDateMode), settingsDateModeOptions(), settings.photoDateMode, color = Color(0xFF86A7FF), onSelected = { onTick(); viewModel.setPhotoDateMode(it) }) },
+                    {
+                        val customOption = "custom_photo_dates"
+                        SettingsSegmentedRow(
+                            icon = Icons.Rounded.CalendarToday,
+                            title = stringResource(R.string.settings_scope),
+                            subtitle = organizerDateModeLabel(settings.photoDateMode),
+                            options = listOf(customOption to stringResource(R.string.organizer_custom_photo_dates)) + settingsDateModeOptions(),
+                            selectedValue = if (settings.photoDateMode.contains(':')) customOption else settings.photoDateMode,
+                            color = Color(0xFF86A7FF),
+                            onSelected = { mode ->
+                                if (mode == customOption) openPhotoDatePicker() else {
+                                    onTick()
+                                    viewModel.setPhotoDateMode(mode)
+                                }
+                            },
+                        )
+                    },
                     { SettingsSegmentedRow(Icons.Rounded.Image, stringResource(R.string.settings_photo_type), settingsPhotoTypeLabel(settings.photoMediaType), settingsPhotoTypeOptions(), settings.photoMediaType, color = Color(0xFF86A7FF), onSelected = { onTick(); viewModel.setPhotoTypeFilter(it) }) },
                     { SettingsSegmentedRow(Icons.Rounded.Tune, stringResource(R.string.settings_sort), settingsSortLabel(settings.photoSortOrder), settingsSortOptions(), settings.photoSortOrder, color = Color(0xFF86A7FF), onSelected = { onTick(); viewModel.setPhotoSortOrder(it) }) },
                     { SettingsStepperRow(Icons.Rounded.Layers, stringResource(R.string.settings_batch_target), stringResource(R.string.settings_batch_photos, settings.photoBatchSize), color = Color(0xFF86A7FF), onDecrease = { onTick(); viewModel.setPhotoBatchSize(settings.photoBatchSize - 10) }, onIncrease = { onTick(); viewModel.setPhotoBatchSize(settings.photoBatchSize + 10) }) },

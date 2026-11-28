@@ -1,14 +1,15 @@
 package com.futureape.kanleme.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -31,17 +32,44 @@ fun AdvancedLicensesScreen(onBack: () -> Unit) {
             resources.openRawResource(R.raw.apache_2_0).bufferedReader().use { it.readText() }
         }
     }
-    AdvancedPage(stringResource(R.string.advanced_licenses), onBack) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            item { Text(stringResource(R.string.advanced_license_credit), style = MaterialTheme.typography.bodyLarge) }
-            item {
-                TextButton(onClick = { runCatching { uriHandler.openUri("https://github.com/androidx/media/tree/1.11.1") } }) {
-                    Text(stringResource(R.string.advanced_source))
+    AdvancedProfileTheme {
+        AdvancedPage(title = stringResource(R.string.advanced_licenses), onBack = onBack) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                item {
+                    ProfilePanel {
+                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                stringResource(R.string.advanced_license_credit),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            FilledTonalButton(
+                                onClick = { runCatching { uriHandler.openUri("https://github.com/androidx/media/tree/1.11.1") } },
+                            ) {
+                                Text(stringResource(R.string.advanced_source))
+                            }
+                        }
+                    }
+                }
+                item {
+                    AdvancedSectionHeading(stringResource(R.string.advanced_license_text))
+                }
+                item {
+                    ProfilePanel {
+                        SelectionContainer {
+                            Text(
+                                license,
+                                modifier = Modifier.padding(18.dp),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                    }
                 }
             }
-            item { Text(stringResource(R.string.advanced_license_text), style = MaterialTheme.typography.titleMedium) }
-            item { SelectionContainer { Text(license, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) } }
         }
     }
 }

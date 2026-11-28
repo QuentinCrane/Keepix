@@ -1,18 +1,25 @@
 package com.futureape.kanleme.ui.components
 
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -20,6 +27,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -29,18 +38,27 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
 @Composable
 fun LiquidBackground(
@@ -107,7 +125,9 @@ fun FloatingGlassNav(
     items: List<Pair<String, ImageVector>>,
     onSelected: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
+    val itemBounds = remember(items.size) { mutableStateMapOf<Int, Rect>() }
     Surface(
         modifier = modifier
             .shadow(24.dp, RoundedCornerShape(999.dp), ambientColor = Color.Black.copy(alpha = 0.24f), spotColor = Color.Black.copy(alpha = 0.30f))
@@ -118,7 +138,9 @@ fun FloatingGlassNav(
         contentColor = Color.White,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)
+                .selectableGroup()
+                .navIndicator(selectedIndex, items.size, itemBounds, Color.White.copy(alpha = 0.18f)),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -127,7 +149,9 @@ fun FloatingGlassNav(
                     selected = index == selectedIndex,
                     label = item.first,
                     icon = item.second,
+                    enabled = enabled,
                     onClick = { onSelected(index) },
+                    modifier = Modifier.onPlaced { itemBounds[index] = it.boundsInParent() },
                 )
             }
         }
@@ -141,7 +165,9 @@ fun FloatingGlassRail(
     items: List<Pair<String, ImageVector>>,
     onSelected: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
+    val itemBounds = remember(items.size) { mutableStateMapOf<Int, Rect>() }
     Surface(
         modifier = modifier
             .width(72.dp)
@@ -153,7 +179,9 @@ fun FloatingGlassRail(
         contentColor = Color.White,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 18.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 18.dp)
+                .selectableGroup()
+                .navIndicator(selectedIndex, items.size, itemBounds, Color.White.copy(alpha = 0.14f)),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
@@ -162,7 +190,9 @@ fun FloatingGlassRail(
                     selected = index == selectedIndex,
                     label = item.first,
                     icon = item.second,
+                    enabled = enabled,
                     onClick = { onSelected(index) },
+                    modifier = Modifier.onPlaced { itemBounds[index] = it.boundsInParent() },
                 )
                 if (index != items.lastIndex) Spacer(Modifier.height(16.dp))
             }
@@ -171,26 +201,61 @@ fun FloatingGlassRail(
 }
 
 @Composable
-private fun RailBubble(selected: Boolean, label: String, icon: ImageVector, onClick: () -> Unit) {
-    val selectedColor by animateColorAsState(
-        if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent,
-        label = "rail_selected_color",
+private fun Modifier.navIndicator(
+    selectedIndex: Int,
+    itemCount: Int,
+    itemBounds: Map<Int, Rect>,
+    color: Color,
+): Modifier {
+    val animationsEnabled = LocalMorphAnimationsEnabled.current
+    val position by animateFloatAsState(
+        targetValue = selectedIndex.toFloat(),
+        animationSpec = if (animationsEnabled) spring(dampingRatio = 0.9f, stiffness = 550f) else snap(),
+        label = "nav_indicator_position",
     )
-    val content = if (selected) Color(0xFFAFC5FF) else Color.White.copy(alpha = 0.72f)
+    return drawBehind {
+        if (selectedIndex !in 0 until itemCount) return@drawBehind
+        val index = position.coerceIn(0f, (itemCount - 1).toFloat())
+        val before = index.toInt()
+        val after = (before + 1).coerceAtMost(itemCount - 1)
+        val start = itemBounds[before] ?: return@drawBehind
+        val end = itemBounds[after] ?: start
+        val bounds = MorphMotion.bounds(start, end, index - before)
+        drawRoundRect(color, bounds.topLeft, bounds.size, CornerRadius(minOf(bounds.width, bounds.height) / 2f))
+    }
+}
+
+@Composable
+private fun RailBubble(
+    selected: Boolean, label: String, icon: ImageVector, enabled: Boolean, onClick: () -> Unit, modifier: Modifier,
+) {
+    val animationsEnabled = LocalMorphAnimationsEnabled.current
+    val height by animateDpAsState(
+        targetValue = if (selected) 82.dp else 56.dp,
+        animationSpec = if (animationsEnabled) spring(dampingRatio = 0.9f, stiffness = 550f) else snap(),
+        label = "rail_height",
+    )
+    val content by animateColorAsState(
+        targetValue = if (selected) Color(0xFFAFC5FF) else Color.White.copy(alpha = 0.72f),
+        animationSpec = tween(if (animationsEnabled) MorphMotion.PeerMillis else 0),
+        label = "rail_icon_tint",
+    )
+    val visibilityMillis = if (animationsEnabled) MorphMotion.PeerMillis else 0
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .width(56.dp)
-            .height(if (selected) 82.dp else 56.dp)
-            .morphAnchor("rail:" + label, 28.dp, icon = icon, tint = content)
+            .height(height)
             .clip(RoundedCornerShape(28.dp))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
+            .selectable(
+                selected = selected,
+                enabled = enabled,
+                interactionSource = null,
+                indication = ripple(),
+                role = Role.Tab,
                 onClick = onClick,
-            )
-            .focusable(),
+            ),
         shape = RoundedCornerShape(28.dp),
-        color = selectedColor,
+        color = Color.Transparent,
         contentColor = content,
     ) {
         Column(
@@ -199,7 +264,11 @@ private fun RailBubble(selected: Boolean, label: String, icon: ImageVector, onCl
             verticalArrangement = Arrangement.Center,
         ) {
             Icon(icon, contentDescription = label, modifier = Modifier.size(23.dp))
-            androidx.compose.animation.AnimatedVisibility(selected) {
+            AnimatedVisibility(
+                visible = selected,
+                enter = fadeIn(tween(visibilityMillis)) + expandVertically(tween(visibilityMillis), expandFrom = Alignment.Top),
+                exit = fadeOut(tween(visibilityMillis)) + shrinkVertically(tween(visibilityMillis), shrinkTowards = Alignment.Top),
+            ) {
                 Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
             }
         }
@@ -207,27 +276,36 @@ private fun RailBubble(selected: Boolean, label: String, icon: ImageVector, onCl
 }
 
 @Composable
-private fun RowScope.NavBubble(selected: Boolean, label: String, icon: ImageVector, onClick: () -> Unit) {
-    val width by animateDpAsState(if (selected) 118.dp else 58.dp, label = "nav_width")
-    val selectedColor by animateColorAsState(
-        if (selected) Color.White.copy(alpha = 0.18f) else Color.Transparent,
-        label = "nav_selected_color",
+private fun NavBubble(
+    selected: Boolean, label: String, icon: ImageVector, enabled: Boolean, onClick: () -> Unit, modifier: Modifier,
+) {
+    val animationsEnabled = LocalMorphAnimationsEnabled.current
+    val width by animateDpAsState(
+        targetValue = if (selected) 118.dp else 58.dp,
+        animationSpec = if (animationsEnabled) spring(dampingRatio = 0.9f, stiffness = 550f) else snap(),
+        label = "nav_width",
     )
-    val content = if (selected) Color(0xFF8FA8FF) else Color.White.copy(alpha = 0.68f)
+    val content by animateColorAsState(
+        targetValue = if (selected) Color(0xFF8FA8FF) else Color.White.copy(alpha = 0.68f),
+        animationSpec = tween(if (animationsEnabled) MorphMotion.PeerMillis else 0),
+        label = "nav_icon_tint",
+    )
+    val visibilityMillis = if (animationsEnabled) MorphMotion.PeerMillis else 0
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .height(50.dp)
             .width(width)
-            .morphAnchor("nav:" + label, 25.dp, icon = icon, tint = content)
             .clip(RoundedCornerShape(999.dp))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
+            .selectable(
+                selected = selected,
+                enabled = enabled,
+                interactionSource = null,
+                indication = ripple(),
+                role = Role.Tab,
                 onClick = onClick,
-            )
-            .focusable(),
+            ),
         shape = RoundedCornerShape(999.dp),
-        color = selectedColor,
+        color = Color.Transparent,
         contentColor = content,
     ) {
         Row(
@@ -236,7 +314,11 @@ private fun RowScope.NavBubble(selected: Boolean, label: String, icon: ImageVect
             horizontalArrangement = Arrangement.Center,
         ) {
             Icon(icon, contentDescription = label, modifier = Modifier.size(if (selected) 23.dp else 22.dp))
-            androidx.compose.animation.AnimatedVisibility(selected) {
+            AnimatedVisibility(
+                visible = selected,
+                enter = fadeIn(tween(visibilityMillis)) + expandHorizontally(tween(visibilityMillis), expandFrom = Alignment.Start),
+                exit = fadeOut(tween(visibilityMillis)) + shrinkHorizontally(tween(visibilityMillis), shrinkTowards = Alignment.Start),
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Spacer(Modifier.width(8.dp))
                     Text(label, style = MaterialTheme.typography.labelLarge, color = content)

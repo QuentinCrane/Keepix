@@ -7,11 +7,16 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.ui.Alignment
@@ -20,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -28,21 +34,26 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -64,18 +75,26 @@ import coil3.size.Precision
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlin.math.atan2
 import kotlin.math.roundToInt
 import kotlin.math.abs
 
 /** One reversible clock drives geometry, material and content; text is never scaled. */
 object MorphMotion {
-    const val DurationMillis = 420
+    const val DurationMillis = 340
+    const val PageMillis = 240
+    const val PeerMillis = 160
+    private const val ImageHandoffStart = 0.72f
     val Easing = CubicBezierEasing(0.22f, 0f, 0.08f, 1f)
+    // Keep the source opaque while the destination expands from its anchor.
+    fun anchoredExit() = fadeOut(tween(durationMillis = 80, delayMillis = DurationMillis, easing = Easing))
     fun duration(from: Float, to: Float) = if (from == to) 0 else
         (DurationMillis * abs(to - from)).roundToInt().coerceIn(80, DurationMillis)
-    fun contentAlpha(progress: Float) = ((progress - 0.38f) / 0.50f).coerceIn(0f, 1f)
-    fun sourceAlpha(progress: Float) = (1f - progress / 0.42f).coerceIn(0f, 1f)
+    fun contentAlpha(progress: Float) = ((progress - 0.22f) / 0.58f).coerceIn(0f, 1f)
+    fun sourceAlpha(progress: Float) = (1f - progress / 0.62f).coerceIn(0f, 1f)
+    fun imageHandoff(progress: Float) = ((progress - ImageHandoffStart) / (1f - ImageHandoffStart)).coerceIn(0f, 1f)
+    fun photoBackdropAlpha(progress: Float) = (progress / ImageHandoffStart).coerceIn(0f, 1f)
     fun bounds(source: Rect, target: Rect, progress: Float): Rect {
         val p = progress.coerceIn(0f, 1f)
         fun between(a: Float, b: Float) = a + (b - a) * p
@@ -95,13 +114,58 @@ data class MorphOrigin(
     val tint: Color = Color.White,
     val rotation: Float = 0f,
     val imageAspectRatio: Float? = null,
+    val photo: MorphPhoto? = null,
 )
+
+data class MorphPhoto(
+    val photoId: Long,
+    val version: Long,
+    val painter: Painter?,
+    val regionViewerCandidate: Boolean,
+) {
+    val decodedSize: Size?
+        get() = painter?.intrinsicSize?.takeIf {
+            it.isSpecified && it.width.isFinite() && it.height.isFinite() && it.width > 0f && it.height > 0f
+        }
+
+    val usesRegionViewer: Boolean
+        get() = regionViewerCandidate && (decodedSize?.let { it.height > it.width * 3f } ?: true)
+}
+
+internal class PhotoMorphGeometry(
+    private val card: Rect,
+    viewer: Rect,
+    photoSize: Size,
+) {
+    // Interpolate two uniformly scaled copies of the same photo. The moving clip reveals
+    // the areas that were cropped by the card as the picture settles into the viewer.
+    private val croppedPhoto = scaledPhotoBounds(card, photoSize, ContentScale.Crop)
+    private val fittedPhoto = scaledPhotoBounds(viewer, photoSize, ContentScale.Fit)
+
+    fun imageBounds(progress: Float) = MorphMotion.bounds(croppedPhoto, fittedPhoto, progress)
+    fun clipBounds(progress: Float) = MorphMotion.bounds(card, fittedPhoto, progress)
+
+    private fun scaledPhotoBounds(viewport: Rect, photoSize: Size, scale: ContentScale): Rect {
+        val factor = scale.computeScaleFactor(photoSize, viewport.size)
+        val halfSize = Offset(photoSize.width * factor.scaleX / 2f, photoSize.height * factor.scaleY / 2f)
+        return Rect(viewport.center - halfSize, viewport.center + halfSize)
+    }
+}
+
+internal class MovingMorphPhoto(val photoId: Long, val isMoving: () -> Boolean)
+internal val LocalMovingMorphPhoto = staticCompositionLocalOf<MovingMorphPhoto?> { null }
 
 @Stable
 class MorphRegistry {
     val anchors = mutableStateMapOf<String, MorphOrigin>()
+    private var pendingSince = 0L
     var pending: MorphOrigin? = null
-    var hiddenId by mutableStateOf<String?>(null)
+        set(value) {
+            field = value
+            pendingSince = System.nanoTime()
+        }
+    private val hiddenOrigins = mutableStateMapOf<Any, String>()
+    private val unavailableReturnOrigins = mutableStateMapOf<String, Unit>()
     var modalDepth by mutableStateOf(0)
     private val entryOrigins = mutableMapOf<String, MorphOrigin?>()
     private val stack = mutableListOf<String>()
@@ -117,7 +181,7 @@ class MorphRegistry {
                 movingEntryId = currentEntryId
                 while (stack.size > existingIndex + 1) stack.removeAt(stack.lastIndex)
             } else {
-                entryOrigins[entryId] = pending?.takeIf { it.owner == currentEntryId } ?: entryOrigins[entryId]
+                entryOrigins[entryId] = takePending(currentEntryId) ?: entryOrigins[entryId]
                 stack += entryId
                 movingEntryId = entryId
             }
@@ -128,6 +192,25 @@ class MorphRegistry {
     }
 
     fun originFor(entryId: String) = entryOrigins[entryId]
+    fun hasOrigin(owner: String, destination: String) = originFor(destination)?.owner == owner
+
+    fun takePending(owner: String?): MorphOrigin? {
+        val origin = pending?.takeIf { it.owner == owner && System.nanoTime() - pendingSince < 500_000_000L }
+        pending = null
+        return origin
+    }
+
+    fun hideOrigin(token: Any, originId: String) { hiddenOrigins[token] = originId }
+    fun revealOrigin(token: Any) { hiddenOrigins.remove(token) }
+    fun isOriginHidden(originId: String) = hiddenOrigins.containsValue(originId)
+
+    fun setReturnOriginAvailable(entryId: String, available: Boolean) {
+        if (available) unavailableReturnOrigins.remove(entryId)
+        else unavailableReturnOrigins[entryId] = Unit
+    }
+
+    fun isReturnOriginAvailable(entryId: String) = entryId !in unavailableReturnOrigins
+
     fun releaseDisposed(entryId: String) {
         if (entryId !in stack) entryOrigins.remove(entryId)
     }
@@ -146,17 +229,34 @@ fun Modifier.morphAnchor(
     icon: ImageVector? = null,
     tint: Color = Color.White,
     imageAspectRatio: Float? = null,
+    photo: MorphPhoto? = null,
 ): Modifier = composed {
     val registry = LocalMorphRegistry.current ?: return@composed this
     val owner = LocalMorphOwner.current
     val key = "$owner/$id"
-    val latestVisual by rememberUpdatedState(MorphOrigin(key, owner, Rect.Zero, cornerRadius, color, image, icon, tint,
-        imageAspectRatio = imageAspectRatio))
-    DisposableEffect(key) {
+    val visual = MorphOrigin(
+        key, owner, Rect.Zero, cornerRadius, color, image, icon, tint,
+        imageAspectRatio = imageAspectRatio, photo = photo,
+    )
+    val latestVisual by rememberUpdatedState(visual)
+    if (photo != null) {
+        SideEffect {
+            // A decoded photo can become available without the anchor moving or resizing.
+            registry.anchors[key]?.let { registered ->
+                val updated = visual.copy(bounds = registered.bounds, rotation = registered.rotation)
+                if (registered != updated) registry.anchors[key] = updated
+            }
+        }
+    }
+    DisposableEffect(registry, key) {
         onDispose { registry.anchors.remove(key) }
     }
     this
         .onGloballyPositioned { coordinates ->
+            if (coordinates.boundsInRoot().isEmpty) {
+                registry.anchors.remove(key)
+                return@onGloballyPositioned
+            }
             val topLeft = coordinates.localToRoot(Offset.Zero)
             val topRight = coordinates.localToRoot(Offset(coordinates.size.width.toFloat(), 0f))
             val bottomLeft = coordinates.localToRoot(Offset(0f, coordinates.size.height.toFloat()))
@@ -166,17 +266,16 @@ fun Modifier.morphAnchor(
             val origin = latestVisual.copy(bounds = Rect(center - halfSize, center + halfSize), rotation = angle)
             if (registry.anchors[key] != origin) registry.anchors[key] = origin
         }
-        .pointerInput(key) {
-            awaitPointerEventScope {
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    if (event.changes.any { it.pressed && !it.previousPressed }) {
-                        registry.pending = registry.anchors[key]
-                    }
+        .pointerInput(registry, key) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val up = waitForUpOrCancellation(PointerEventPass.Initial)
+                if (up != null && (up.position - down.position).getDistance() <= viewConfiguration.touchSlop) {
+                    registry.pending = registry.anchors[key]
                 }
             }
         }
-        .graphicsLayer { alpha = if (registry.hiddenId == key) 0f else 1f }
+        .graphicsLayer { alpha = if (registry.isOriginHidden(key)) 0f else 1f }
 }
 
 /** Navigation keeps its own back stack and saved scroll state; only its surface morphs. */
@@ -185,58 +284,90 @@ fun MorphDestination(
     entryId: String,
     scope: AnimatedVisibilityScope,
     background: Color,
-    gestureProgress: Float? = null,
     imageDestination: Boolean = false,
     morphEnabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val registry = LocalMorphRegistry.current
+    val currentEntry = LocalMorphOwner.current
     val animationsEnabled = LocalMorphAnimationsEnabled.current
-    val moving = morphEnabled && registry?.movingEntryId == entryId
-    val origin = if (morphEnabled) registry?.originFor(entryId) else null
-    val latestOrigin by rememberUpdatedState(origin)
-    DisposableEffect(entryId, morphEnabled) {
-        onDispose {
-            registry?.let { morphRegistry ->
-                if (morphEnabled && morphRegistry.hiddenId == latestOrigin?.id) morphRegistry.hiddenId = null
-                morphRegistry.releaseDisposed(entryId)
-            }
-        }
-    }
-    val progress = scope.transition.animateFloat(
-        transitionSpec = { tween(if (animationsEnabled) MorphMotion.DurationMillis else 0, easing = MorphMotion.Easing) },
-        label = "destination_morph",
-    ) { state -> if (!moving || state == EnterExitState.Visible) 1f else 0f }
-    val gesture = remember { Animatable(1f) }
-    var gestureDriven by remember { mutableStateOf(false) }
-    LaunchedEffect(gestureProgress, scope.transition.targetState) {
-        if (gestureProgress != null) {
-            gestureDriven = true
-            gesture.snapTo(gestureProgress.coerceIn(0f, 1f))
-        } else if (gestureDriven) {
-            gesture.animateTo(if (scope.transition.targetState == EnterExitState.Visible) 1f else 0f,
-                tween(MorphMotion.DurationMillis, easing = MorphMotion.Easing))
-            gestureDriven = false
-        }
-    }
-    val animating by remember(moving, scope) { derivedStateOf { moving && scope.transition.currentState != scope.transition.targetState } }
-    val focusManager = LocalFocusManager.current
-    val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(animating, moving, origin?.id) {
-        if (moving) registry?.hiddenId = if (animating) origin?.id else null
-        if (moving && animating) { keyboard?.hide(); focusManager.clearFocus() }
+    val origin = registry?.originFor(entryId)
+    DisposableEffect(registry, entryId) {
+        onDispose { registry?.releaseDisposed(entryId) }
     }
     CompositionLocalProvider(LocalMorphOwner provides entryId) {
-        if (morphEnabled) {
+        if (!morphEnabled) {
+            content()
+        } else if (origin == null) {
+            Box(Modifier.fillMaxSize().background(background)) { content() }
+        } else {
+            val opening = registry.movingEntryId == entryId
+            // While seeking back, Navigation keeps the outgoing entry current until the gesture commits.
+            val canReturn = currentEntry == entryId || currentEntry == origin.owner
+            val returning = canReturn && scope.transition.targetState == EnterExitState.PostExit
+            val canUseReturnOrigin = registry.isReturnOriginAvailable(entryId)
+            val entrance = remember(origin.id) { Animatable(if (opening && animationsEnabled) 0f else 1f) }
+            LaunchedEffect(entrance, returning, animationsEnabled) {
+                if (!animationsEnabled) {
+                    entrance.snapTo(1f)
+                } else if (!returning) {
+                    entrance.animateTo(1f, tween(MorphMotion.duration(entrance.value, 1f), easing = MorphMotion.Easing))
+                }
+            }
+            val returnProgress = scope.transition.animateFloat(
+                transitionSpec = { tween(if (animationsEnabled) MorphMotion.DurationMillis else 0, easing = MorphMotion.Easing) },
+                label = "destination_morph_return",
+            ) { state ->
+                if (state == EnterExitState.PostExit && canReturn && animationsEnabled) 0f else 1f
+            }
+            val progress = remember(entrance, returnProgress, animationsEnabled) {
+                { if (animationsEnabled) entrance.value * returnProgress.value else 1f }
+            }
+            var trackingReturn by remember(origin.id) { mutableStateOf(false) }
+            var returnOrigin by remember(origin.id) { mutableStateOf<MorphOrigin?>(null) }
+            LaunchedEffect(returning, origin.id, canUseReturnOrigin) {
+                if (returning) {
+                    returnOrigin = if (canUseReturnOrigin) registry.anchors[origin.id] else null
+                    trackingReturn = true
+                    if (canUseReturnOrigin && returnOrigin == null) {
+                        returnOrigin = snapshotFlow { registry.anchors[origin.id] to progress() }
+                            .first { (anchor, value) -> anchor != null || value < 0.94f }.first
+                    }
+                } else if (trackingReturn) {
+                    snapshotFlow { progress() }.first { it >= 0.999f }
+                    trackingReturn = false
+                    returnOrigin = null
+                }
+            }
+            val attachedOrigin = when {
+                trackingReturn -> returnOrigin
+                returning -> if (canUseReturnOrigin) registry.anchors[origin.id] else null
+                else -> origin
+            }
+            val attachedPhoto = attachedOrigin?.photo
+            val drawnOrigin = if (imageDestination && attachedOrigin != null && attachedPhoto != null) {
+                val captured = origin.photo
+                val preview = attachedPhoto.painter ?: captured
+                    ?.takeIf { it.photoId == attachedPhoto.photoId && it.version == attachedPhoto.version }
+                    ?.painter
+                val resolved = attachedPhoto.copy(painter = preview)
+                attachedOrigin.copy(photo = resolved).takeIf {
+                    resolved.decodedSize != null && !resolved.usesRegionViewer
+                }
+            } else attachedOrigin
+            val inMotion by remember(progress) { derivedStateOf { progress() < 1f } }
+            val hiddenAnchor = drawnOrigin?.id?.takeIf { inMotion && animationsEnabled }
+            DisposableEffect(registry, entryId, hiddenAnchor) {
+                if (hiddenAnchor != null) registry.hideOrigin(entryId, hiddenAnchor)
+                onDispose { registry.revealOrigin(entryId) }
+            }
             MorphFrame(
-                origin = if (scope.transition.targetState == EnterExitState.PostExit) origin?.let { registry?.anchors?.get(it.id) } else origin,
-                progress = { if (gestureDriven) gesture.value else if (moving) progress.value else 1f },
+                origin = drawnOrigin,
+                progress = progress,
                 background = background,
                 imageDestination = imageDestination,
                 content = content,
             )
-        } else {
-            content()
         }
     }
 }
@@ -258,6 +389,8 @@ fun MorphOverlay(
     content: @Composable () -> Unit,
 ) {
     val registry = LocalMorphRegistry.current
+    val owner = LocalMorphOwner.current
+    val overlayToken = remember { Any() }
     val animationsEnabled = LocalMorphAnimationsEnabled.current
     val progress = remember { Animatable(0f) }
     var origin by remember { mutableStateOf<MorphOrigin?>(null) }
@@ -269,10 +402,11 @@ fun MorphOverlay(
     val effectiveGestureProgress = gestureProgress ?: backProgress?.let { 1f - it }
     LaunchedEffect(visible, effectiveGestureProgress, animationsEnabled) {
         if (visible && !retained) {
-            origin = source ?: registry?.pending
+            val tappedOrigin = registry?.takePending(owner)
+            origin = source ?: tappedOrigin
             retained = true
             registry?.let { it.modalDepth += 1 }
-            registry?.hiddenId = origin?.id
+            if (animationsEnabled) origin?.let { registry?.hideOrigin(overlayToken, it.id) }
         }
         if (!visible) {
             keyboard?.hide()
@@ -290,13 +424,13 @@ fun MorphOverlay(
         if (!visible && progress.value == 0f && retained) {
             retained = false
             registry?.let { it.modalDepth = (it.modalDepth - 1).coerceAtLeast(0) }
-            if (registry?.hiddenId == origin?.id) registry?.hiddenId = null
+            registry?.revealOrigin(overlayToken)
             latestClosed()
         }
     }
     DisposableEffect(Unit) {
         onDispose {
-            if (registry?.hiddenId == origin?.id) registry?.hiddenId = null
+            registry?.revealOrigin(overlayToken)
             if (retained) registry?.let { it.modalDepth = (it.modalDepth - 1).coerceAtLeast(0) }
         }
     }
@@ -364,6 +498,10 @@ private fun MorphFrame(
 ) {
     var hostBounds by remember { mutableStateOf(Rect.Zero) }
     val context = LocalContext.current
+    val sharedPhoto = origin?.photo?.takeIf { imageDestination && it.decodedSize != null && !it.usesRegionViewer }
+    val movingPhoto = remember(sharedPhoto, progress) {
+        sharedPhoto?.let { photo -> MovingMorphPhoto(photo.photoId) { progress() < 1f } }
+    }
     val sourceImage = remember(origin?.image, origin?.bounds?.size) {
         origin?.image?.let { model ->
             if (model is ImageRequest) model else ImageRequest.Builder(context).data(model)
@@ -371,34 +509,53 @@ private fun MorphFrame(
                 .precision(Precision.INEXACT).crossfade(false).build()
         }
     }
-    val ready by remember(progress) { derivedStateOf { progress() >= 0.995f } }
+    val ready by remember(progress) { derivedStateOf { progress() >= 0.92f } }
+    val showSource by remember(progress) { derivedStateOf { progress() < 0.999f } }
     fun sourceBounds(target: Rect): Rect {
         val source = origin?.bounds?.translate(-hostBounds.topLeft)
-        return source?.takeIf { it.width > 0 && it.height > 0 && it.overlaps(target) }
-            ?: Rect(target.center - Offset(target.width * 0.44f, target.height * 0.44f),
-                target.center + Offset(target.width * 0.44f, target.height * 0.44f))
+        return source?.takeIf { !it.isEmpty && it.overlaps(Rect(Offset.Zero, hostBounds.size)) } ?: target
     }
     Box(
         modifier.fillMaxSize()
             .onGloballyPositioned { val next = it.boundsInRoot(); if (hostBounds != next) hostBounds = next }
-            .drawWithContent {
-                val p = progress().coerceIn(0f, 1f)
-                val target = targetBounds?.translate(-hostBounds.topLeft) ?: Rect(Offset.Zero, size)
-                val rect = MorphMotion.bounds(sourceBounds(target), target, p)
-                val radius = (origin?.cornerRadius ?: 28.dp).toPx() * (1f - p) + targetCornerRadius.toPx() * p
-                val path = Path().apply { addRoundRect(RoundRect(rect, CornerRadius(radius))) }
-                val angle = (origin?.rotation ?: 0f) * (1f - p)
-                if (angle != 0f) path.transform(Matrix().apply {
-                    translate(rect.center.x, rect.center.y)
-                    rotateZ(angle)
-                    translate(-rect.center.x, -rect.center.y)
-                })
-                if (scrim) drawRect(Color.Black.copy(alpha = 0.34f * p))
-                rotate(angle, rect.center) {
-                    drawRoundRect(lerp(origin?.color ?: background, background, p), rect.topLeft,
-                        rect.size, CornerRadius(radius))
+            .graphicsLayer { alpha = if (origin == null) progress().coerceIn(0f, 1f) else 1f }
+            .drawWithCache {
+                val path = Path()
+                val rotation = Matrix()
+                onDrawWithContent {
+                    val p = progress().coerceIn(0f, 1f)
+                    if (sharedPhoto != null) {
+                        drawRect(background, alpha = MorphMotion.photoBackdropAlpha(p))
+                        drawContent()
+                        return@onDrawWithContent
+                    }
+                    if (scrim && targetBounds == null) return@onDrawWithContent
+                    if (p == 1f && targetBounds == null && targetCornerRadius == 0.dp) {
+                        drawRect(background)
+                        drawContent()
+                        return@onDrawWithContent
+                    }
+                    val target = targetBounds?.translate(-hostBounds.topLeft) ?: Rect(Offset.Zero, size)
+                    val rect = MorphMotion.bounds(sourceBounds(target), target, p)
+                    val targetRadius = targetCornerRadius.toPx()
+                    val radius = (origin?.cornerRadius?.toPx() ?: targetRadius) * (1f - p) + targetRadius * p
+                    path.reset()
+                    path.addRoundRect(RoundRect(rect, CornerRadius(radius)))
+                    val angle = (origin?.rotation ?: 0f) * (1f - p)
+                    if (angle != 0f) {
+                        rotation.reset()
+                        rotation.translate(rect.center.x, rect.center.y)
+                        rotation.rotateZ(angle)
+                        rotation.translate(-rect.center.x, -rect.center.y)
+                        path.transform(rotation)
+                    }
+                    if (scrim) drawRect(Color.Black.copy(alpha = 0.34f * p))
+                    rotate(angle, rect.center) {
+                        drawRoundRect(lerp(origin?.color ?: background, background, p), rect.topLeft,
+                            rect.size, CornerRadius(radius))
+                    }
+                    clipPath(path) { this@onDrawWithContent.drawContent() }
                 }
-                clipPath(path) { this@drawWithContent.drawContent() }
             }
             .pointerInput(ready) {
                 if (!ready) awaitPointerEventScope {
@@ -409,10 +566,45 @@ private fun MorphFrame(
         // Always measure text/forms at their final constraints. Only the enclosing surface changes.
         Box(Modifier.fillMaxSize()
             .focusProperties { canFocus = ready }.focusGroup()
-            .graphicsLayer { alpha = if (imageDestination && origin?.image != null)
-                ((progress() - 0.84f) / 0.16f).coerceIn(0f, 1f) else MorphMotion.contentAlpha(progress()) }
-            .then(if (!ready) Modifier.clearAndSetSemantics {} else Modifier)) { content() }
-        if (origin?.image != null || origin?.icon != null) {
+            .graphicsLayer {
+                alpha = when {
+                    origin == null -> 1f
+                    sharedPhoto != null || (imageDestination && origin.image != null) ->
+                        MorphMotion.imageHandoff(progress())
+                    else -> MorphMotion.contentAlpha(progress())
+                }
+            }
+            .then(if (!ready) Modifier.clearAndSetSemantics {} else Modifier)) {
+            CompositionLocalProvider(LocalMovingMorphPhoto provides movingPhoto, content = content)
+        }
+        if (sharedPhoto != null) {
+            Box(Modifier.fillMaxSize().drawWithCache {
+                val viewport = Rect(Offset.Zero, size)
+                val card = origin.bounds.translate(-hostBounds.topLeft)
+                val painter = requireNotNull(sharedPhoto.painter)
+                val photoSize = requireNotNull(sharedPhoto.decodedSize)
+                val geometry = PhotoMorphGeometry(card, viewport, photoSize)
+                val path = Path()
+
+                onDrawBehind {
+                    val p = progress().coerceIn(0f, 1f)
+                    if (p == 1f) return@onDrawBehind
+                    val clip = geometry.clipBounds(p)
+                    val image = geometry.imageBounds(p)
+                    val radius = origin.cornerRadius.toPx() * (1f - p)
+                    path.reset()
+                    path.addRoundRect(RoundRect(clip, CornerRadius(radius)))
+                    rotate(origin.rotation * (1f - p), clip.center) {
+                        clipPath(path) {
+                            drawRect(background, topLeft = clip.topLeft, size = clip.size)
+                            translate(image.left, image.top) {
+                                with(painter) { draw(image.size) }
+                            }
+                        }
+                    }
+                }
+            })
+        } else if (showSource && (origin?.image != null || origin?.icon != null)) {
             Layout(
                 content = {
                     if (origin.image != null) {
@@ -422,8 +614,10 @@ private fun MorphFrame(
                         Icon(origin.icon, contentDescription = null, tint = origin.tint, modifier = Modifier.size(30.dp))
                     }
                 },
-                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (imageDestination)
-                    (1f - (progress() - 0.84f) / 0.16f).coerceIn(0f, 1f) else MorphMotion.sourceAlpha(progress()) },
+                modifier = Modifier.fillMaxSize().graphicsLayer {
+                    alpha = if (imageDestination && origin.image != null) 1f - MorphMotion.imageHandoff(progress())
+                    else MorphMotion.sourceAlpha(progress())
+                },
             ) { measurables, constraints ->
                 val target = targetBounds?.translate(-hostBounds.topLeft)
                     ?: Rect(0f, 0f, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())

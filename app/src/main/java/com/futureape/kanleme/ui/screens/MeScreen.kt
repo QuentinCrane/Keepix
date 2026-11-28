@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Image
@@ -142,7 +141,7 @@ fun MeScreen(
                             viewed = dashboard.processedVideoCount,
                             deleted = dashboard.videoPendingDeleteCount,
                             cleaned = dashboard.videoPendingDeleteBytes,
-                            accent = Color(0xFFB884FF),
+                            accent = ProfileVideoAccent,
                         )
                         MediaStatCard(
                             icon = Icons.Rounded.Image,
@@ -356,32 +355,16 @@ private fun ProfileRow(
     accent: Color,
     onClick: () -> Unit,
 ) {
-    Surface(
+    ProfileNavigationRow(
+        icon = icon,
+        title = title,
+        subtitle = subtitle,
+        accent = accent,
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().morphAnchor("profile:" + title, 26.dp,
-            color = Color(0xFF121417), icon = icon, tint = accent),
-        shape = RoundedCornerShape(26.dp),
-        color = Color(0xFF121417).copy(alpha = 0.90f),
-        contentColor = Color.White,
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
-    ) {
-        Row(
-            Modifier.padding(horizontal = 18.dp, vertical = 17.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Surface(modifier = Modifier.size(46.dp), shape = CircleShape, color = accent.copy(alpha = 0.16f), contentColor = accent) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(icon, contentDescription = null, modifier = Modifier.size(23.dp))
-                }
-            }
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.54f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, tint = Color.White.copy(alpha = 0.42f))
-        }
-    }
+        modifier = Modifier.morphAnchor(
+            "profile:" + title, 26.dp, color = ProfileScreenSurface, icon = icon, tint = accent,
+        ),
+    )
 }
 
 @Composable

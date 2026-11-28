@@ -2,6 +2,7 @@ package com.futureape.kanleme.ui.screens
 
 import com.futureape.kanleme.ui.components.MorphOrigin
 import com.futureape.kanleme.ui.components.LocalMorphOwner
+import com.futureape.kanleme.data.repository.PhotoDateRange
 import com.futureape.kanleme.ui.util.pinchMorph
 
 import androidx.activity.compose.BackHandler
@@ -70,6 +71,7 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -199,7 +201,7 @@ fun PhotoCleanScreen(
     }
     val chromeVisible = !settings.photoFocusMode
     var showGuide by remember { mutableStateOf(false) }
-    var showDatePicker by remember { mutableStateOf(false) }
+    var showDatePicker by rememberSaveable { mutableStateOf(false) }
     var showFolderPicker by remember { mutableStateOf(false) }
     var showDayMemory by rememberSaveable { mutableStateOf(false) }
     var photoSwipeFeedback by remember { mutableStateOf(PhotoSwipeFeedback()) }
@@ -219,6 +221,25 @@ fun PhotoCleanScreen(
     val morphOwner = LocalMorphOwner.current
     var emptyStateVisible by remember { mutableStateOf(false) }
     var lastEmptyPhotoDeckPrepareKey by remember { mutableStateOf<Any?>(null) }
+    var lastExitingPhoto by remember(scope) { mutableStateOf<PhotoEntity?>(null) }
+    var actionsBeforeDateSelection by rememberSaveable { mutableIntStateOf(0) }
+
+    fun applyPhotoDateMode(mode: String) {
+        if (mode == scope.dateMode) return
+        actionsBeforeDateSelection = sessionActionCount
+        viewModel.setPhotoSessionDateMode(mode)
+    }
+
+    val datePicker: @Composable () -> Unit = {
+        OrganizerDatePickerAnimatedOverlay(
+            visible = showDatePicker,
+            title = stringResource(R.string.photo_date_filter_title),
+            currentMode = scope.dateMode,
+            onApply = { haptics.tick(); applyPhotoDateMode(it) },
+            onDismiss = { showDatePicker = false },
+            allowCustomRange = true,
+        )
+    }
 
     fun clearBatchCounters() {
         batchKeepCount = 0
@@ -227,6 +248,7 @@ fun PhotoCleanScreen(
         batchDeleteBytes = 0L
         lastBatchAction = null
         lastBatchDeleteBytes = 0L
+        actionsBeforeDateSelection = 0
     }
 
     fun closeDayMemory() {
@@ -252,15 +274,7 @@ fun PhotoCleanScreen(
         }
     }
 
-    fun leaveCleaning() {
-        viewModel.resetPhotoSessionDateMode()
-        viewModel.finishPhotoCleaningSession()
-        clearBatchCounters()
-        onBack()
-    }
-
     BackHandler(enabled = showDayMemory || dayMemoryPinch.active, onBack = ::closeDayMemory)
-    BackHandler(enabled = !showDayMemory && !dayMemoryPinch.active, onBack = ::leaveCleaning)
 
     LaunchedEffect(batchFinishing) {
         if (!batchFinishing) return@LaunchedEffect
@@ -305,6 +319,7 @@ fun PhotoCleanScreen(
         dashboard.processedPhotoCount,
         scope,
         sessionActionCount,
+        actionsBeforeDateSelection,
         batchSummary,
         batchFinishing,
     ) {
@@ -317,7 +332,7 @@ fun PhotoCleanScreen(
             emptyStateVisible = false
             return@LaunchedEffect
         }
-        if (sessionActionCount > 0) {
+        if (sessionActionCount > actionsBeforeDateSelection) {
             emptyStateVisible = false
             batchFinishing = true
             return@LaunchedEffect
@@ -347,7 +362,7 @@ fun PhotoCleanScreen(
         showGuide = deck.isNotEmpty() && !settings.photoGuideShown
     }
 
-    if (deck.isEmpty() && (batchSummary != null || batchFinishing)) {
+    if (deck.isEmpty() && lastExitingPhoto == null && (batchSummary != null || batchFinishing)) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             batchSummary?.let { summary ->
                 PhotoBatchSummaryOverlay(
@@ -378,7 +393,7 @@ fun PhotoCleanScreen(
         return
     }
 
-    if (deck.isEmpty() && (deckPreparing || mediaLibraryRefreshing || !emptyStateVisible)) {
+    if (deck.isEmpty() && lastExitingPhoto == null && (deckPreparing || mediaLibraryRefreshing || !emptyStateVisible)) {
         Box(
             Modifier
                 .fillMaxSize()
@@ -389,7 +404,7 @@ fun PhotoCleanScreen(
             KeepixRoundButton(
                 icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                 contentDescription = stringResource(R.string.a11y_back),
-                onClick = ::leaveCleaning,
+                onClick = onBack,
                 modifier = Modifier.align(Alignment.TopStart),
             )
             Column(
@@ -411,11 +426,13 @@ fun PhotoCleanScreen(
                     textAlign = TextAlign.Center,
                 )
             }
+            datePicker()
         }
         return
     }
 
-    if (deck.isEmpty() && dayMemoryOriginPhoto == null) {
+    if (deck.isEmpty() && lastExitingPhoto == null && dayMemoryOriginPhoto == null) {
+        val hasDateFilter = scope.dateMode != "all"
         Box(
             Modifier
                 .fillMaxSize()
@@ -426,7 +443,7 @@ fun PhotoCleanScreen(
             KeepixRoundButton(
                 icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                 contentDescription = stringResource(R.string.a11y_back),
-                onClick = ::leaveCleaning,
+                onClick = onBack,
                 modifier = Modifier.align(Alignment.TopStart),
             )
             Column(
@@ -435,23 +452,27 @@ fun PhotoCleanScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    stringResource(R.string.photo_queue_empty_title),
+                    stringResource(if (hasDateFilter) R.string.organizer_photo_dates_empty else R.string.photo_queue_empty_title),
                     style = MaterialTheme.typography.titleLarge,
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    stringResource(R.string.photo_queue_empty_body),
+                    if (hasDateFilter) organizerDateModeLabel(scope.dateMode) else stringResource(R.string.photo_queue_empty_body),
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White.copy(alpha = 0.58f),
                     textAlign = TextAlign.Center,
                 )
+                TextButton(onClick = { haptics.tick(); showDatePicker = true }) {
+                    Text(stringResource(R.string.organizer_change_photo_dates))
+                }
             }
+            datePicker()
         }
         return
     }
 
-    val currentPhoto = deck.firstOrNull() ?: dayMemoryOriginPhoto ?: return
+    val currentPhoto = deck.firstOrNull() ?: lastExitingPhoto ?: dayMemoryOriginPhoto ?: return
     val memoryOriginPhoto = dayMemoryOriginPhoto ?: currentPhoto
     val memoryPhotos = dayMemoryPhotos.ifEmpty { listOf(memoryOriginPhoto) }
     val remainingPhotos = (dashboard.photoCount - dashboard.processedPhotoCount)
@@ -472,8 +493,8 @@ fun PhotoCleanScreen(
         }
     }
 
-    fun perform(photo: PhotoEntity, action: SwipeAction, exitTargetX: Float, exitTargetY: Float) {
-        if (batchFinishing || showGuide) return
+    fun perform(photo: PhotoEntity, action: SwipeAction, exitTargetX: Float, exitTargetY: Float): Boolean {
+        if (batchFinishing || showGuide || viewModel.photoDeck.value.firstOrNull()?.id != photo.id) return false
         when (action) {
             SwipeAction.Keep -> haptics.keep()
             SwipeAction.Delete -> haptics.delete()
@@ -494,6 +515,7 @@ fun PhotoCleanScreen(
         if (nextActionCount >= sessionProgress.target) {
             batchFinishing = true
         }
+        return viewModel.photoDeck.value.firstOrNull()?.id != photo.id
     }
 
     val progressPercent = sessionProgress.percent
@@ -527,10 +549,10 @@ fun PhotoCleanScreen(
                 remaining = sessionProgress.remaining,
                 sessionActionCount = sessionActionCount,
                 undoAnimation = undoAnimation,
-                onBack = ::leaveCleaning,
+                 onBack = onBack,
                 onOpenPhoto = { photo -> if (!showGuide) { haptics.tick(); onOpenPhoto(photo) } },
                 onSwipeFeedbackChanged = { photoSwipeFeedback = it },
-                photoSwipeFeedback = photoSwipeFeedback,
+                photoSwipeFeedback = { photoSwipeFeedback },
                 onOpenDayMemory = {
                     dayMemoryOriginPhoto = currentPhoto
                     dayMemorySourceBounds = null
@@ -540,7 +562,14 @@ fun PhotoCleanScreen(
                 onTopCardPositioned = { rect -> updateGuideTarget(PhotoGuideTarget.PhotoCard, rect) },
                 onUndoAnimationConsumed = { sequence -> viewModel.clearPhotoUndoAnimation(sequence) },
                 onActionCommitted = swipeSoundPlayer::play,
-                onAction = { photo, action, _, _, targetX, targetY -> perform(photo, action, targetX, targetY) },
+                 onAction = { photo, action, targetX, targetY ->
+                     val advanced = perform(photo, action, targetX, targetY)
+                     if (advanced && runtimePolicy.animateEntry && viewModel.photoDeck.value.isEmpty()) {
+                         lastExitingPhoto = photo
+                     }
+                     advanced
+                 },
+                 onDeckExitFinished = { lastExitingPhoto = null },
                 onQuickAction = { action ->
                     val exitTargetX = if (action == SwipeAction.Keep) 980f else 0f
                     val exitTargetY = when (action) {
@@ -553,6 +582,9 @@ fun PhotoCleanScreen(
                 onShare = { if (!showGuide) { haptics.tick(); sharePhoto(context, currentPhoto) } },
                 onUndo = { if (!showGuide) { haptics.undo(); viewModel.undoPhotoCleaningAction() } },
                 onToggleFocus = { if (!showGuide) { haptics.tick(); viewModel.setPhotoFocusMode(!settings.photoFocusMode) } },
+                 dateFilterLabel = if (scope.dateMode.startsWith(PhotoDateRange.PREFIX)) {
+                     stringResource(R.string.organizer_date_range)
+                 } else organizerDateModeLabel(scope.dateMode),
                 onDateClick = { if (!showGuide) { haptics.tick(); showDatePicker = true } },
                 onFolderClick = { if (!showGuide) { haptics.tick(); showFolderPicker = true } },
             )
@@ -563,13 +595,7 @@ fun PhotoCleanScreen(
                     onPracticeCompleted = { haptics.threshold() },
                 )
             }
-            OrganizerDatePickerAnimatedOverlay(
-                visible = showDatePicker,
-                title = stringResource(R.string.photo_date_filter_title),
-                currentMode = scope.dateMode,
-                onApply = { mode -> haptics.tick(); viewModel.setPhotoSessionDateMode(mode) },
-                onDismiss = { showDatePicker = false },
-            )
+            datePicker()
             OrganizerFolderPickerOverlay(
                 visible = showFolderPicker,
                 title = stringResource(R.string.photo_archive_current_title),
@@ -593,7 +619,7 @@ fun PhotoCleanScreen(
                         viewModel.clearPhotoDayMemoryWindow()
                         dayMemoryOriginPhoto = null
                         dayMemorySourceBounds = null
-                        pendingDayMemoryMode?.let(viewModel::setPhotoSessionDateMode)
+                        pendingDayMemoryMode?.let(::applyPhotoDateMode)
                         pendingDayMemoryMode = null
                     }
                 },
@@ -1384,18 +1410,19 @@ private fun photoGestureColor(action: SwipeAction): Color = when (action) {
 }
 
 @Composable
-internal fun PhotoEdgeGlow(feedback: PhotoSwipeFeedback) {
-    val action = feedback.action ?: return
+internal fun PhotoEdgeGlow(feedback: () -> PhotoSwipeFeedback) {
+    val feedbackValue = feedback()
+    val action = feedbackValue.action ?: return
     val activeColor = photoGestureColor(action)
     val edgeAlpha by animateFloatAsState(
-        targetValue = (0.24f + feedback.intensity * 0.76f).coerceIn(0f, 1f),
+        targetValue = (0.24f + feedbackValue.intensity * 0.76f).coerceIn(0f, 1f),
         animationSpec = tween(100),
         label = "photo_edge_feedback",
     )
     Box(Modifier.fillMaxSize()) {
         when (action) {
             SwipeAction.Keep -> {
-                val draggingRight = feedback.offsetX >= 0f
+                val draggingRight = feedbackValue.offsetX >= 0f
                 Box(
                     Modifier
                         .fillMaxSize()

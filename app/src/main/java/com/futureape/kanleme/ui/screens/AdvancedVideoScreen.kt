@@ -40,10 +40,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Movie
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
@@ -52,18 +49,15 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -170,120 +164,124 @@ private fun AdvancedVideoContent(viewModel: KanlemeViewModel, onBack: () -> Unit
         firstResume = false
     }
 
-    AdvancedPage(stringResource(R.string.advanced_video_title), onBack, stringResource(R.string.advanced_video_subtitle)) { padding ->
-        BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
-        val columns = ((maxWidth.value - 40f + 12f) / 182f).toInt().coerceIn(2, 6)
-        val gridRows = remember(results.videos, columns, gridView) { if (gridView) results.videos.chunked(columns) else emptyList() }
-        LazyColumn(
-            Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item {
-                ProfilePanel(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(stringResource(R.string.advanced_scope), style = MaterialTheme.typography.titleMedium)
-                        Text(if (state.selectedFolders == null) stringResource(R.string.advanced_scope_all)
-                            else pluralStringResource(R.plurals.advanced_scope_folders, state.selectedFolders!!.size, state.selectedFolders!!.size))
-                        if (!state.hasScanned) Text(stringResource(R.string.advanced_scope_note), style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedButton(onClick = { folderSheet = true }, enabled = state.busyUris.isEmpty()) { Text(stringResource(R.string.advanced_select_folders)) }
-                            Button(onClick = { if (state.scanning) library.cancelScan() else library.scan() },
-                                enabled = (access.canReadVideos || access.canReadSelectedVisualMedia) && state.busyUris.isEmpty()) {
-                                Text(stringResource(if (state.scanning) R.string.advanced_cancel
-                                    else if (state.hasScanned) R.string.advanced_rescan else R.string.advanced_scan))
-                            }
-                        }
+    AdvancedPage(
+        title = stringResource(R.string.advanced_video_title),
+        subtitle = stringResource(R.string.advanced_video_subtitle),
+        onBack = onBack,
+    ) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val columns = ((maxWidth.value + 12f) / 182f).toInt().coerceIn(2, 6)
+            val gridRows = remember(results.videos, columns, gridView) {
+                if (gridView) results.videos.chunked(columns) else emptyList()
+            }
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item {
+                    val summary = state.selectedFolders?.let { folders ->
+                        pluralStringResource(R.plurals.advanced_scope_folders, folders.size, folders.size)
+                    } ?: stringResource(R.string.advanced_scope_all)
+                    AdvancedScopePanel(
+                        summary = summary,
+                        note = if (state.hasScanned) null else stringResource(R.string.advanced_scope_note),
+                        scanLabel = stringResource(when {
+                            state.scanning -> R.string.advanced_cancel
+                            state.hasScanned -> R.string.advanced_rescan
+                            else -> R.string.advanced_scan
+                        }),
+                        scanEnabled = (access.canReadVideos || access.canReadSelectedVisualMedia) &&
+                            state.busyUris.isEmpty(),
+                        onScan = { if (state.scanning) library.cancelScan() else library.scan() },
+                        foldersEnabled = state.busyUris.isEmpty(),
+                        onChooseFolders = { folderSheet = true },
+                    ) {
                         if (!access.canReadVideos) {
-                            Text(stringResource(if (access.canReadSelectedVisualMedia) R.string.advanced_permission_limited
-                                else R.string.advanced_video_permission), style = MaterialTheme.typography.bodySmall)
-                            TextButton(onClick = requestAccess) { Text(stringResource(R.string.advanced_permissions)) }
+                            val message = if (access.canReadSelectedVisualMedia) R.string.advanced_permission_limited
+                                else R.string.advanced_video_permission
+                            Text(stringResource(message), style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = requestAccess) {
+                                Text(stringResource(R.string.advanced_permissions))
+                            }
                         }
                         if (state.scanning) {
                             LinearProgressIndicator(Modifier.fillMaxWidth())
-                            Text(pluralStringResource(R.plurals.advanced_progress, state.scannedCount, state.scannedCount))
+                            Text(pluralStringResource(R.plurals.advanced_progress, state.scannedCount, state.scannedCount), style = MaterialTheme.typography.bodySmall)
                         }
                         state.errorRes?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
                     }
                 }
-            }
-            item {
-                OutlinedTextField(filter.query, { library.updateFilter(filter.copy(query = it)) },
-                    Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.advanced_search)) }, singleLine = true,
-                    trailingIcon = {
-                        if (filter.query.isNotEmpty()) IconButton(onClick = { library.updateFilter(filter.copy(query = "")) }) {
-                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.advanced_search_clear))
-                        }
-                    },
-                    shape = RoundedCornerShape(22.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    val activeFilters = listOf(filter.resolution != VideoResolution.ALL, filter.bitrateBand != VideoBitrateBand.ALL,
-                        filter.size != VideoSizeRange(), filter.duration != VideoDuration.ALL,
-                        filter.orientation != VideoOrientation.ALL, filter.format != VideoFormat.ALL,
-                        filter.date != VideoDate.ALL).count { it }
-                    OutlinedButton(onClick = { filterSheet = true }) {
-                        Text(if (activeFilters == 0) stringResource(R.string.advanced_filter)
-                            else stringResource(R.string.advanced_filter_count, activeFilters))
-                    }
-                    TextButton(onClick = { library.updateFilter(AdvancedVideoFilter()) }, enabled = filter != AdvancedVideoFilter()) {
-                        Text(stringResource(R.string.advanced_reset))
-                    }
-                }
-            }
-            if (state.hasScanned && !state.scanning && results.filter == filter) {
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(pluralStringResource(R.plurals.advanced_result_count, results.videos.size, results.videos.size, results.totalCount,
-                            formatSize(results.totalBytes)), style = MaterialTheme.typography.titleMedium)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
-                                selected = !gridView,
-                                onClick = { gridView = false },
-                                label = { Text(stringResource(R.string.advanced_view_list)) },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.ViewList, contentDescription = null) },
-                            )
-                            FilterChip(
-                                selected = gridView,
-                                onClick = { gridView = true },
-                                label = { Text(stringResource(R.string.advanced_view_grid)) },
-                                leadingIcon = { Icon(Icons.Rounded.GridView, contentDescription = null) },
+                    val activeFilters = listOf(
+                        filter.resolution != VideoResolution.ALL,
+                        filter.size != VideoSizeRange(),
+                        filter.orientation != VideoOrientation.ALL,
+                        filter.format != VideoFormat.ALL,
+                        filter.date != VideoDate.ALL,
+                        filter.bitrateBand != VideoBitrateBand.ALL,
+                        filter.duration != VideoDuration.ALL,
+                    ).count { it }
+                    AdvancedCatalogTools(
+                        query = filter.query,
+                        searchLabel = stringResource(R.string.advanced_search),
+                        onQueryChange = { library.updateFilter(filter.copy(query = it)) },
+                        activeFilters = activeFilters,
+                        onFilters = { filterSheet = true },
+                        canReset = filter != AdvancedVideoFilter(),
+                        onReset = { library.updateFilter(AdvancedVideoFilter()) },
+                    )
+                }
+                if (state.hasScanned && !state.scanning && results.filter == filter) {
+                    item {
+                        AdvancedResultsHeader(
+                            summary = pluralStringResource(
+                                R.plurals.advanced_result_count,
+                                results.videos.size,
+                                results.videos.size,
+                                results.totalCount,
+                                formatSize(results.totalBytes),
+                            ),
+                            gridView = gridView,
+                            onGridViewChange = { gridView = it },
+                        )
+                    }
+                    if (results.videos.isEmpty()) {
+                        item {
+                            ProfileEmptyState(
+                                title = stringResource(R.string.advanced_no_match),
+                                message = stringResource(R.string.advanced_no_match_hint),
                             )
                         }
-                    }
-                }
-                if (results.videos.isEmpty()) item {
-                    Text(stringResource(R.string.advanced_no_match), style = MaterialTheme.typography.titleLarge)
-                    Text(stringResource(R.string.advanced_no_match_hint), Modifier.padding(top = 8.dp))
-                }
-                if (gridView) {
-                    items(gridRows, key = { row -> "grid:" + row.first().uri }) { row ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.Top) {
-                            row.forEach { video ->
-                                AdvancedVideoGridCard(
-                                    video = video,
-                                    busy = video.uri in state.busyUris,
-                                    modifier = Modifier.weight(1f),
-                                    onView = { viewingUri = video.uri },
-                                    onExternal = { openAdvancedVideoExternally(context, video) },
-                                    onDelete = { deletingUri = video.uri },
-                                    onMove = { chooseMoveFolder(video) },
-                                )
+                    } else if (gridView) {
+                        items(gridRows, key = { row -> "grid:" + row.first().uri }) { row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.Top) {
+                                row.forEach { video ->
+                                    AdvancedVideoGridCard(
+                                        video = video,
+                                        busy = video.uri in state.busyUris,
+                                        modifier = Modifier.weight(1f),
+                                        onView = { viewingUri = video.uri },
+                                        onExternal = { openAdvancedVideoExternally(context, video) },
+                                        onDelete = { deletingUri = video.uri },
+                                        onMove = { chooseMoveFolder(video) },
+                                    )
+                                }
+                                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                             }
-                            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    } else {
+                        items(results.videos, key = { it.uri }) { video ->
+                            VideoMetadataRow(video, busy = video.uri in state.busyUris,
+                                onView = { viewingUri = video.uri }, onExternal = { openAdvancedVideoExternally(context, video) },
+                                onDelete = { deletingUri = video.uri }, onMove = { chooseMoveFolder(video) })
                         }
                     }
-                } else {
-                    items(results.videos, key = { it.uri }) { video ->
-                        VideoMetadataRow(video, busy = video.uri in state.busyUris,
-                            onView = { viewingUri = video.uri }, onExternal = { openAdvancedVideoExternally(context, video) },
-                            onDelete = { deletingUri = video.uri }, onMove = { chooseMoveFolder(video) })
-                    }
+                } else if (!state.scanning && state.hasScanned) {
+                    item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                 }
-            } else if (!state.scanning && !state.hasScanned) item {
-                Text(stringResource(R.string.advanced_start_hint), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else if (!state.scanning) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-        }
+            }
         }
     }
     if (folderSheet) VideoFolderSheet(state.folders, state.selectedFolders, state.includeSubfolders, state.loadingFolders,
@@ -449,7 +447,6 @@ private fun AdvancedVideoCover(video: AdvancedVideo, onView: () -> Unit, modifie
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun VideoFolderSheet(
     folders: List<VideoFolder>, selected: Set<VideoFolderKey>?, includeSubfolders: Boolean, loading: Boolean,
@@ -463,19 +460,13 @@ private fun VideoFolderSheet(
     val visible = remember(folders, query) { folders.filter {
         (it.key.volume + "/" + it.key.relativePath).contains(query, ignoreCase = true)
     } }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        sheetMaxWidth = 900.dp,
-        containerColor = ProfileScreenSurface, contentColor = androidx.compose.ui.graphics.Color.White,
-        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight(0.94f).padding(horizontal = 20.dp),
+    AdvancedSheet(onDismiss = onDismiss) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.94f).padding(horizontal = 22.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(stringResource(R.string.advanced_select_folders), style = MaterialTheme.typography.titleLarge)
+            AdvancedSectionHeading(stringResource(R.string.advanced_select_folders))
             Text(stringResource(R.string.advanced_folder_direct), style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = { onSystemPicker(include) }) { Text(stringResource(R.string.advanced_system_folder)) }
-            Row(Modifier.fillMaxWidth().clickable { include = !include }, verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(include, { include = it })
-                Text(stringResource(R.string.advanced_include_subfolders))
-            }
+            AdvancedSubfolderSwitch(checked = include, onCheckedChange = { include = it })
             FilterChip(selected = all, onClick = { all = !all }, label = { Text(stringResource(R.string.advanced_scope_all)) }, shape = RoundedCornerShape(999.dp))
             OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
                 label = { Text(stringResource(R.string.advanced_folder_search)) }, shape = RoundedCornerShape(22.dp))
@@ -508,7 +499,6 @@ private fun VideoFolderSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun VideoFilterSheet(initial: AdvancedVideoFilter, onDismiss: () -> Unit, onApply: (AdvancedVideoFilter) -> Unit) {
     var draft by remember { mutableStateOf(initial) }
@@ -516,11 +506,9 @@ private fun VideoFilterSheet(initial: AdvancedVideoFilter, onDismiss: () -> Unit
     var minSize by remember { mutableStateOf(mib(initial.size.minBytes)) }
     var maxSize by remember { mutableStateOf(mib(initial.size.maxBytes)) }
     val range = remember(minSize, maxSize) { VideoSizeRange.parse(minSize, maxSize) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = ProfileScreenSurface, contentColor = androidx.compose.ui.graphics.Color.White,
-        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)) {
-        Column(Modifier.fillMaxWidth().heightIn(max = 680.dp).padding(horizontal = 16.dp)) {
-            Text(stringResource(R.string.advanced_filter), style = MaterialTheme.typography.titleMedium)
+    AdvancedSheet(onDismiss = onDismiss) {
+        Column(Modifier.fillMaxWidth().heightIn(max = 680.dp).padding(horizontal = 22.dp)) {
+            AdvancedSectionHeading(stringResource(R.string.advanced_filter))
             LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item {

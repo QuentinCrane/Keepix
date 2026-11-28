@@ -1,17 +1,16 @@
 package com.futureape.kanleme.ui.screens
 
 import com.futureape.kanleme.ui.components.morphAnchor
+import com.futureape.kanleme.ui.components.MorphPhoto
+import com.futureape.kanleme.ui.components.isLongImageCandidate
 
 import android.net.Uri
 import android.os.SystemClock
 import android.view.LayoutInflater
 import androidx.core.view.doOnLayout
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -65,7 +64,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -85,7 +86,9 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -96,11 +99,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import coil3.compose.AsyncImage
 import coil3.imageLoader
 import coil3.request.ImageRequest
@@ -109,6 +114,7 @@ import com.futureape.kanleme.data.local.VideoEntity
 import com.futureape.kanleme.data.repository.SwipeAction
 import com.futureape.kanleme.data.settings.AppSettings
 import com.futureape.kanleme.data.settings.GestureDirection
+import com.futureape.kanleme.data.settings.PhotoCleanMode
 import com.futureape.kanleme.R
 import com.futureape.kanleme.ui.util.HapticKit
 import com.futureape.kanleme.ui.util.executeIfNotCached
@@ -130,6 +136,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
 import java.util.concurrent.atomic.AtomicBoolean
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -321,16 +328,43 @@ data class PhotoSwipeFeedback(
 
 private data class ExitingPhotoCard(
     val photo: PhotoEntity,
-    val startX: Float,
-    val startY: Float,
-    val targetX: Float,
-    val targetY: Float,
-    val sequence: Long = SystemClock.uptimeMillis(),
+    val nextPhotoId: Long?,
+    val start: Offset,
+    val target: Offset,
+    val velocity: Offset,
+    val slotProgress: Float,
 )
 
-private fun smoothDeckPromotion(value: Float): Float {
-    val t = value.coerceIn(0f, 1f)
-    return t * t * (3f - 2f * t)
+private val PhotoCardReturnSpring = spring(
+    dampingRatio = 0.86f,
+    stiffness = 550f,
+    visibilityThreshold = Offset(0.5f, 0.5f),
+)
+
+private fun deckReveal(offset: Offset): Float {
+    val progress = (max(abs(offset.x), abs(offset.y)) / 190f).coerceIn(0f, 0.76f)
+    return progress * progress * (3f - 2f * progress)
+}
+
+private fun deckRotation(depth: Int): Float = when (depth) {
+    0 -> 0f
+    1 -> -3.8f
+    2 -> 4.8f
+    else -> -2.6f
+}
+
+private fun GraphicsLayerScope.positionPhotoCard(depth: Float, offset: Offset = Offset.Zero) {
+    val backScale = lerp(1f, (0.912f / 0.99f) * 0.955f, depth.coerceAtMost(1f))
+    val scale = backScale - (depth - 1f).coerceAtLeast(0f) * 0.08f
+    val dragScale = 1f - (abs(offset.x) + abs(offset.y)).coerceAtMost(520f) / 520f * 0.035f
+    val slot = depth.toInt()
+    translationX = offset.x
+    translationY = offset.y + (depth * 18f).dp.toPx()
+    rotationZ = lerp(deckRotation(slot), deckRotation(slot + 1), depth - slot) +
+        (offset.x / 34f).coerceIn(-16f, 16f)
+    scaleX = scale * dragScale
+    scaleY = scaleX
+    alpha = (1f - (depth - 1f).coerceAtLeast(0f) * 0.10f).coerceAtLeast(0.70f)
 }
 
 @Composable
@@ -346,20 +380,39 @@ fun PhotoDeckStage(
     undoAnimation: PhotoUndoAnimation? = null,
     onUndoAnimationConsumed: (Long) -> Unit = {},
     onActionCommitted: (SwipeAction) -> Unit = {},
-    onAction: (PhotoEntity, SwipeAction, Float, Float, Float, Float) -> Unit,
+    onExitFinished: () -> Unit = {},
+    onAction: (PhotoEntity, SwipeAction, Float, Float) -> Boolean,
 ) {
-    val top = photos.firstOrNull() ?: return
-    val deckPromotion = remember(top.id) { Animatable(0f) }
+    val top = photos.firstOrNull()
+    val offset = remember(top?.id) { mutableStateOf(Offset.Zero) }
+    val animationsEnabled = settings.photoCleanMode != PhotoCleanMode.PERFORMANCE
     var exitingPhotoCard by remember { mutableStateOf<ExitingPhotoCard?>(null) }
-
-    LaunchedEffect(exitingPhotoCard?.sequence) {
+    val exitProgress = remember(exitingPhotoCard) { Animatable(0f) }
+    val latestExitFinished by rememberUpdatedState(onExitFinished)
+    LaunchedEffect(exitingPhotoCard, animationsEnabled) {
         val card = exitingPhotoCard ?: return@LaunchedEffect
-        kotlinx.coroutines.delay(420)
-        if (exitingPhotoCard?.sequence == card.sequence) exitingPhotoCard = null
+        if (animationsEnabled) {
+            val travel = card.target - card.start
+            val speed = (card.velocity.x * travel.x + card.velocity.y * travel.y) /
+                travel.getDistanceSquared().coerceAtLeast(1f)
+            exitProgress.animateTo(
+                1f,
+                spring(dampingRatio = 1f, stiffness = 550f, visibilityThreshold = 0.003f),
+                initialVelocity = speed.coerceIn(0f, 8f),
+            )
+        }
+        if (exitingPhotoCard == card) {
+            exitingPhotoCard = null
+            latestExitFinished()
+        }
+    }
+    val handoff = exitingPhotoCard?.takeIf { it.nextPhotoId == top?.id }
+    val slotProgress = {
+        if (handoff == null) 1f else lerp(deckReveal(handoff.start), 1f, exitProgress.value)
     }
 
     val pinchToMemory = onPinchToMemory
-    val stageModifier = if (pinchToMemory == null) {
+    val stageModifier = if (pinchToMemory == null || top == null) {
         modifier
     } else {
         modifier.pointerInput(top.id, pinchToMemory) {
@@ -401,93 +454,61 @@ fun PhotoDeckStage(
         stageModifier,
         contentAlignment = Alignment.Center,
     ) {
-        photos.drop(1).take(3).reversed().forEachIndexed { index, photo ->
-            val depth = 3 - index
-            val promotion = deckPromotion.value.coerceIn(0f, 1f)
-            val easedPromotion = smoothDeckPromotion(promotion)
-            val effectiveDepth = (depth - easedPromotion).coerceAtLeast(0f)
-            fun fillForDepth(value: Float): Float = (0.96f - value * 0.048f).coerceAtLeast(0.78f)
-            fun scaleForDepth(value: Float): Float = 1f - value * 0.045f
-            fun alphaForDepth(value: Float): Float = if (value <= 1f) 1f else (1f - (value - 1f) * 0.10f).coerceIn(0.70f, 1f)
-            fun rotationForDepth(value: Int): Float = when (value) { 0 -> 0f; 1 -> -3.8f; 2 -> 4.8f; else -> -2.6f }
-            val fillWidth = if (depth == 1) {
-                val start = fillForDepth(depth.toFloat())
-                start + (0.99f - start) * easedPromotion
-            } else {
-                fillForDepth(effectiveDepth)
-            }
-            val liftDp = effectiveDepth * 18f
-            val rotation = rotationForDepth(depth) + (rotationForDepth((depth - 1).coerceAtLeast(0)) - rotationForDepth(depth)) * easedPromotion
-            val scale = scaleForDepth(effectiveDepth)
-            val cardAlpha = alphaForDepth(effectiveDepth)
-            val backShape = RoundedCornerShape(26.dp)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(fillWidth)
-                    .aspectRatio(photoDisplayAspectRatio(photo))
-                    .graphicsLayer {
-                        translationY = liftDp.dp.toPx()
-                        rotationZ = rotation
-                        scaleX = scale
-                        scaleY = scale
-                        alpha = cardAlpha
-                    }
-                    .shadow(28.dp, backShape, ambientColor = Color.Black.copy(alpha = 0.24f), spotColor = Color.Black.copy(alpha = 0.30f))
-                    .clip(backShape),
-            ) {
-                PhotoFitImageWithSoftFill(
-                    photo = photo,
-                    modifier = Modifier.fillMaxSize(),
-                    contentDescription = photo.displayName,
-                )
+        photos.drop(1).take(3).withIndex().reversed().forEach { (index, photo) ->
+            key(photo.id) {
+                val backShape = RoundedCornerShape(26.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.99f)
+                        .aspectRatio(photoDisplayAspectRatio(photo))
+                        .graphicsLayer {
+                            val reveal = if (animationsEnabled) deckReveal(offset.value) else 0f
+                            positionPhotoCard(index + 2f - slotProgress() - reveal)
+                        }
+                        .shadow(28.dp, backShape, ambientColor = Color.Black.copy(alpha = 0.24f), spotColor = Color.Black.copy(alpha = 0.30f))
+                        .clip(backShape),
+                ) {
+                    PhotoFitImageWithSoftFill(photo, Modifier.fillMaxSize(), contentDescription = null)
+                }
             }
         }
-        SwipePhotoCard(
-            photo = top,
-            settings = settings,
-            haptics = haptics,
-            onOpen = { onOpen(top) },
-            onSwipeFeedbackChanged = onSwipeFeedbackChanged,
-            onPinchToMemory = onPinchToMemory,
-            undoAnimation = undoAnimation?.takeIf { it.mediaStoreId == top.mediaStoreId },
-            onUndoAnimationConsumed = onUndoAnimationConsumed,
-            onActionCommitted = onActionCommitted,
-            onDeckPromotionChanged = { value ->
-                if (value <= 0f) {
-                    deckPromotion.animateTo(
-                        targetValue = 0f,
-                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
-                    )
-                } else if (value >= 1f) {
-                    deckPromotion.animateTo(
-                        targetValue = 1f,
-                        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-                    )
-                } else {
-                    deckPromotion.snapTo(value.coerceIn(0f, 1f))
-                }
-            },
-            onAction = { action, startX, startY, targetX, targetY ->
-                onAction(top, action, startX, startY, targetX, targetY)
-            },
-            modifier = Modifier
-                .fillMaxWidth(0.99f)
-                .onGloballyPositioned { coordinates -> onTopCardPositioned(coordinates.boundsInRoot()) },
-        )
-        exitingPhotoCard?.let { exiting ->
+        if (top != null) key(top.id) {
+            SwipePhotoCard(
+                photo = top,
+                settings = settings,
+                haptics = haptics,
+                onOpen = { onOpen(top) },
+                onSwipeFeedbackChanged = onSwipeFeedbackChanged,
+                onPinchToMemory = onPinchToMemory,
+                undoAnimation = undoAnimation?.takeIf { it.mediaStoreId == top.mediaStoreId },
+                onUndoAnimationConsumed = onUndoAnimationConsumed,
+                onActionCommitted = onActionCommitted,
+                offset = offset,
+                slotProgress = slotProgress,
+                onAction = { action, start, target, velocity ->
+                    val advanced = onAction(top, action, target.x, target.y)
+                    if (advanced && animationsEnabled) {
+                        exitingPhotoCard = ExitingPhotoCard(top, photos.getOrNull(1)?.id, start, target, velocity, slotProgress())
+                    }
+                    advanced
+                },
+                modifier = Modifier
+                    .fillMaxWidth(0.99f)
+                    .onGloballyPositioned { coordinates -> onTopCardPositioned(coordinates.boundsInRoot()) },
+            )
+        }
+        exitingPhotoCard?.takeIf { it.photo.id != top?.id && animationsEnabled }?.let { exiting ->
             ExitingPhotoOverlay(
                 exiting = exiting,
                 modifier = Modifier.fillMaxWidth(0.99f),
-                onFinished = {
-                    if (exitingPhotoCard?.sequence == exiting.sequence) exitingPhotoCard = null
-                },
+                progress = { exitProgress.value },
             )
         }
     }
 }
 
 @Composable
-fun SwipePhotoCard(
+private fun SwipePhotoCard(
     photo: PhotoEntity,
     settings: AppSettings,
     haptics: HapticKit,
@@ -497,39 +518,43 @@ fun SwipePhotoCard(
     undoAnimation: PhotoUndoAnimation? = null,
     onUndoAnimationConsumed: (Long) -> Unit = {},
     onActionCommitted: (SwipeAction) -> Unit = {},
-    onDeckPromotionChanged: suspend (Float) -> Unit = {},
-    onAction: (SwipeAction, Float, Float, Float, Float) -> Unit,
+    offset: MutableState<Offset>,
+    slotProgress: () -> Float,
+    onAction: (SwipeAction, Offset, Offset, Offset) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val cardShape = RoundedCornerShape(26.dp)
     val photoRatio = remember(photo.id, photo.width, photo.height, photo.exifWidth, photo.exifHeight, photo.exifOrientation) { photoDisplayAspectRatio(photo) }
+    var displayedPhoto by remember(photo.uri, photo.updatedAt) { mutableStateOf<Painter?>(null) }
     val canInlinePlayMotion = (photo.isMotionPhoto || photo.motionPhotoNeedsDetection || photo.isSeparateVideo || !photo.motionVideoUri.isNullOrBlank()) && !photo.isGif
     var inlineMotionSource by remember(photo.id) { mutableStateOf<MotionPhotoPlaybackSource.Ready?>(null) }
     var inlineMotionFirstFrameRendered by remember(photo.id) { mutableStateOf(false) }
     var inlineMotionLoading by remember(photo.id) { mutableStateOf(false) }
     var inlineMotionUnavailable by remember(photo.id) { mutableStateOf(false) }
     var inlineMotionManualHint by remember(photo.id) { mutableStateOf(false) }
-    val offsetX = remember(photo.id) { Animatable(0f) }
-    val offsetY = remember(photo.id) { Animatable(0f) }
-    var lastZone by remember(photo.id) { mutableStateOf("") }
-    var activeHint by remember(photo.id) { mutableStateOf<SwipeAction?>(null) }
+    var settleJob by remember(photo.id) { mutableStateOf<Job?>(null) }
     var actionCommitted by remember(photo.id) { mutableStateOf(false) }
-    var enteredTopSlot by remember(photo.id) { mutableStateOf(false) }
     val pinchToMemory = onPinchToMemory
-    val feedbackAlpha by animateFloatAsState(
-        targetValue = (abs(offsetX.value) / 260f + abs(offsetY.value) / 260f).coerceIn(0f, 1f),
-        animationSpec = tween(120),
-        label = "swipe_feedback",
-    )
-    LaunchedEffect(photo.id) { enteredTopSlot = true }
-    val topSlotProgress by animateFloatAsState(
-        targetValue = if (enteredTopSlot) 1f else 0f,
-        animationSpec = tween(210, easing = FastOutSlowInEasing),
-        label = "photo_top_slot_promotion",
-    )
-    val rotation = (offsetX.value / 34f).coerceIn(-16f, 16f)
+    val latestOpen by rememberUpdatedState(onOpen)
+    val latestAction by rememberUpdatedState(onAction)
+    val latestActionCommitted by rememberUpdatedState(onActionCommitted)
+    val latestFeedback by rememberUpdatedState(onSwipeFeedbackChanged)
+
+    fun settleCard(velocity: Offset = Offset.Zero) {
+        settleJob?.cancel()
+        if (settings.photoCleanMode == PhotoCleanMode.PERFORMANCE) {
+            offset.value = Offset.Zero
+            return
+        }
+        settleJob = scope.launch {
+            val settle = Animatable(offset.value, Offset.VectorConverter)
+            settle.animateTo(Offset.Zero, PhotoCardReturnSpring, initialVelocity = velocity) {
+                offset.value = value
+            }
+        }
+    }
     // 手势判定改为“防误删优先”：
     // 1) 进入拖拽需要更明确的主方向位移；
     // 2) 待删属于破坏性动作，需要更高纵向阈值；
@@ -576,25 +601,9 @@ fun SwipePhotoCard(
         val motion = undoAnimation ?: return@LaunchedEffect
         if (motion.mediaStoreId != photo.mediaStoreId) return@LaunchedEffect
         actionCommitted = false
-        activeHint = null
-        lastZone = ""
-        onSwipeFeedbackChanged(PhotoSwipeFeedback(action = motion.action, offsetX = motion.fromX, offsetY = motion.fromY, intensity = 1f))
-        onDeckPromotionChanged(0.99f)
-        offsetX.snapTo(motion.fromX)
-        offsetY.snapTo(motion.fromY)
-        val xJob = launch {
-            offsetX.animateTo(0f, tween(260, easing = FastOutSlowInEasing))
-        }
-        val yJob = launch {
-            offsetY.animateTo(0f, tween(260, easing = FastOutSlowInEasing))
-        }
-        val deckJob = launch {
-            onDeckPromotionChanged(0f)
-        }
-        xJob.join()
-        yJob.join()
-        deckJob.join()
-        onSwipeFeedbackChanged(PhotoSwipeFeedback())
+        offset.value = Offset(motion.fromX, motion.fromY)
+        latestFeedback(PhotoSwipeFeedback())
+        settleCard()
         onUndoAnimationConsumed(motion.sequence)
     }
 
@@ -652,26 +661,11 @@ fun SwipePhotoCard(
         return PhotoSwipeFeedback()
     }
 
-    fun deckPromotionProgress(x: Float, y: Float): Float {
-        return (max(abs(x), abs(y)) / 190f).coerceIn(0f, 0.76f)
-    }
-
     Box(
         modifier = modifier
             .graphicsLayer {
-                translationX = offsetX.value
-                translationY = offsetY.value
-                val entryRotation = if (photo.mediaStoreId % 2L == 0L) -3.8f else 4.8f
-                rotationZ = rotation + entryRotation * (1f - topSlotProgress)
-                val distance = (abs(offsetX.value) + abs(offsetY.value)).coerceAtMost(520f) / 520f
-                val dragScale = 1f - distance * 0.035f
-                val entryScale = 0.955f + topSlotProgress * 0.045f
-                scaleX = dragScale * entryScale
-                scaleY = dragScale * entryScale
+                positionPhotoCard(1f - slotProgress(), offset.value)
             }
-            .morphAnchor("photo:" + photo.id, 26.dp, image = remember(photo.mediaStoreId, photo.updatedAt) {
-                photoImageRequest(context, photo, "photo_fit", 1080, 1440)
-            }, imageAspectRatio = photoRatio)
             .then(
                 if (actionCommitted) {
                     Modifier
@@ -686,11 +680,10 @@ fun SwipePhotoCard(
                             var dragging = false
                             var singlePointerCancelled = false
                             var horizontalDrag = false
+                            var lastZone: SwipeAction? = null
                             var dragStartX = 0f
                             var dragStartY = 0f
-                            val gestureBaseX = offsetX.value
-                            val gestureBaseY = offsetY.value
-                            var dragUpdateJob: kotlinx.coroutines.Job? = null
+                            var gestureBase = Offset.Zero
                             var initialPinchDistance = 0f
                             var previousPinchDistance = 0f
                             var cumulativePinchScale = 1f
@@ -709,149 +702,138 @@ fun SwipePhotoCard(
                                     startInlineMotionPreview(manual = true)
                                 }
                             }
+                            var gestureFinished = false
                             try {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val pressed = event.changes.filter { it.pressed }
-                                if (pinchToMemory == null && pressed.size >= 2) {
-                                    singlePointerCancelled = true
-                                    longPressHandled = true
-                                    dragging = false
-                                    longPressJob.cancel()
-                                    break
-                                }
-                                if (pinchToMemory != null && !pinchHandled && pressed.size >= 2) {
-                                    val a = pressed[0].position
-                                    val b = pressed[1].position
-                                    val dx = a.x - b.x
-                                    val dy = a.y - b.y
-                                    val distance = sqrt(dx * dx + dy * dy)
-                                    if (initialPinchDistance <= 0f && distance > slop) {
-                                        initialPinchDistance = distance
-                                        previousPinchDistance = distance
-                                        cumulativePinchScale = 1f
-                                    } else if (previousPinchDistance > 0f) {
-                                        cumulativePinchScale *= (distance / previousPinchDistance.coerceAtLeast(1f))
-                                        previousPinchDistance = distance
-                                    }
-                                    val hasPinchedIn = initialPinchDistance > 0f &&
-                                        (distance / initialPinchDistance < 0.94f || cumulativePinchScale < 0.94f || initialPinchDistance - distance > slop * 0.35f)
-                                    if (initialPinchDistance > 0f && hasPinchedIn) {
-                                        pinchHandled = true
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val pressed = event.changes.filter { it.pressed }
+                                    if (pinchToMemory == null && pressed.size >= 2) {
+                                        singlePointerCancelled = true
                                         longPressHandled = true
                                         dragging = false
                                         longPressJob.cancel()
-                                        pressed.forEach { it.consume() }
-                                        onSwipeFeedbackChanged(PhotoSwipeFeedback())
-                                        scope.launch { onDeckPromotionChanged(0f) }
-                                        haptics.threshold()
-                                        pinchToMemory()
                                         break
                                     }
-                                } else if (pressed.size < 2) {
-                                    initialPinchDistance = 0f
-                                    previousPinchDistance = 0f
-                                    cumulativePinchScale = 1f
-                                }
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (change.isConsumed) {
-                                    singlePointerCancelled = true
-                                    longPressHandled = true
-                                    dragging = false
-                                    break
-                                }
-                                if (change.changedToUpIgnoreConsumed()) break
-                                val delta = change.positionChange()
-                                if (delta.x != 0f || delta.y != 0f) {
-                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                    totalX += delta.x
-                                    totalY += delta.y
-                                    if (canInlinePlayMotion && !dragging && !longPressHandled && max(abs(totalX), abs(totalY)) <= tapSlop && SystemClock.uptimeMillis() - longPressStartMillis >= fastLongPressTimeout) {
-                                        longPressHandled = true
-                                        longPressJob.cancel()
-                                        haptics.threshold()
-                                        scope.launch { startInlineMotionPreview(manual = true) }
-                                    }
-                                    val axisClear = abs(totalX) > abs(totalY) * 1.18f || abs(totalY) > abs(totalX) * 1.18f
-                                    if (!dragging && axisClear && max(abs(totalX), abs(totalY)) > dragStartSlop) {
-                                        dragging = true
-                                        horizontalDrag = abs(totalX) > abs(totalY)
-                                        val dragDistance = sqrt(totalX * totalX + totalY * totalY).coerceAtLeast(1f)
-                                        dragStartX = totalX / dragDistance * dragStartSlop
-                                        dragStartY = totalY / dragDistance * dragStartSlop
-                                        longPressJob.cancel()
-                                        haptics.tick()
-                                    }
-                                    if (dragging) {
-                                        change.consume()
-                                        val nextX = gestureBaseX + (totalX - dragStartX) * if (horizontalDrag) 1f else 0.20f
-                                        val nextY = gestureBaseY + (totalY - dragStartY) * if (horizontalDrag) 0.20f else 1f
-                                        val zoneAction = classify(nextX, nextY)
-                                        activeHint = zoneAction
-                                        onSwipeFeedbackChanged(visualFeedback(nextX, nextY))
-                                        val zone = zoneAction?.name.orEmpty()
-                                        if (zone.isNotEmpty() && zone != lastZone) {
-                                            lastZone = zone
+                                    if (pinchToMemory != null && !pinchHandled && pressed.size >= 2) {
+                                        val a = pressed[0].position
+                                        val b = pressed[1].position
+                                        val dx = a.x - b.x
+                                        val dy = a.y - b.y
+                                        val distance = sqrt(dx * dx + dy * dy)
+                                        if (initialPinchDistance <= 0f && distance > slop) {
+                                            initialPinchDistance = distance
+                                            previousPinchDistance = distance
+                                            cumulativePinchScale = 1f
+                                        } else if (previousPinchDistance > 0f) {
+                                            cumulativePinchScale *= (distance / previousPinchDistance.coerceAtLeast(1f))
+                                            previousPinchDistance = distance
+                                        }
+                                        val hasPinchedIn = initialPinchDistance > 0f &&
+                                            (distance / initialPinchDistance < 0.94f || cumulativePinchScale < 0.94f || initialPinchDistance - distance > slop * 0.35f)
+                                        if (initialPinchDistance > 0f && hasPinchedIn) {
+                                            pinchHandled = true
+                                            longPressHandled = true
+                                            dragging = false
+                                            longPressJob.cancel()
+                                            pressed.forEach { it.consume() }
+                                            latestFeedback(PhotoSwipeFeedback())
                                             haptics.threshold()
-                                        } else if (zone.isEmpty()) {
-                                            lastZone = ""
+                                            pinchToMemory()
+                                            break
                                         }
-                                        dragUpdateJob?.cancel()
-                                        dragUpdateJob = scope.launch {
-                                            offsetX.snapTo(nextX)
-                                            offsetY.snapTo(nextY)
-                                            onDeckPromotionChanged(deckPromotionProgress(nextX, nextY))
+                                    } else if (pressed.size < 2) {
+                                        initialPinchDistance = 0f
+                                        previousPinchDistance = 0f
+                                        cumulativePinchScale = 1f
+                                    }
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (change.isConsumed) {
+                                        singlePointerCancelled = true
+                                        longPressHandled = true
+                                        dragging = false
+                                        break
+                                    }
+                                    if (change.changedToUpIgnoreConsumed()) break
+                                    val delta = change.positionChange()
+                                    if (delta.x != 0f || delta.y != 0f) {
+                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                        totalX += delta.x
+                                        totalY += delta.y
+                                        if (canInlinePlayMotion && !dragging && !longPressHandled && max(abs(totalX), abs(totalY)) <= tapSlop && SystemClock.uptimeMillis() - longPressStartMillis >= fastLongPressTimeout) {
+                                            longPressHandled = true
+                                            longPressJob.cancel()
+                                            haptics.threshold()
+                                            scope.launch { startInlineMotionPreview(manual = true) }
+                                        }
+                                        val axisClear = abs(totalX) > abs(totalY) * 1.18f || abs(totalY) > abs(totalX) * 1.18f
+                                        if (!dragging && axisClear && max(abs(totalX), abs(totalY)) > dragStartSlop) {
+                                            dragging = true
+                                            settleJob?.cancel()
+                                            gestureBase = offset.value
+                                            horizontalDrag = abs(totalX) > abs(totalY)
+                                            val dragDistance = sqrt(totalX * totalX + totalY * totalY).coerceAtLeast(1f)
+                                            dragStartX = totalX / dragDistance * dragStartSlop
+                                            dragStartY = totalY / dragDistance * dragStartSlop
+                                            longPressJob.cancel()
+                                            haptics.tick()
+                                        }
+                                        if (dragging) {
+                                            change.consume()
+                                            val nextX = gestureBase.x + (totalX - dragStartX) * if (horizontalDrag) 1f else 0.20f
+                                            val nextY = gestureBase.y + (totalY - dragStartY) * if (horizontalDrag) 0.20f else 1f
+                                            offset.value = Offset(nextX, nextY)
+                                            val zoneAction = classify(nextX, nextY)
+                                            latestFeedback(visualFeedback(nextX, nextY))
+                                            if (zoneAction != null && zoneAction != lastZone) haptics.threshold()
+                                            lastZone = zoneAction
                                         }
                                     }
                                 }
-                            }
+                                gestureFinished = true
 
                             } finally {
                                 longPressJob.cancel()
-                                dragUpdateJob?.cancel()
+                                if (!gestureFinished && dragging) {
+                                    latestFeedback(PhotoSwipeFeedback())
+                                    settleCard()
+                                }
                             }
 
                             if (!singlePointerCancelled && !dragging && !longPressHandled && max(abs(totalX), abs(totalY)) <= tapSlop) {
                                 haptics.tick()
-                                onOpen()
+                                latestOpen()
                             } else {
                                 val velocity = velocityTracker.calculateVelocity()
-                                val action = if (dragging && !singlePointerCancelled) classifyWithVelocity(offsetX.value, offsetY.value,
-                                    velocity.x * if (horizontalDrag) 1f else 0.20f,
-                                    velocity.y * if (horizontalDrag) 0.20f else 1f) else null
+                                val release = offset.value
+                                val releaseVelocity = if (dragging && !singlePointerCancelled) {
+                                    Offset(
+                                        velocity.x * if (horizontalDrag) 1f else 0.20f,
+                                        velocity.y * if (horizontalDrag) 0.20f else 1f,
+                                    )
+                                } else Offset.Zero
+                                val action = if (dragging && !singlePointerCancelled) {
+                                    classifyWithVelocity(release.x, release.y, releaseVelocity.x, releaseVelocity.y)
+                                } else null
+                                latestFeedback(PhotoSwipeFeedback())
                                 if (action == null) {
-                                    activeHint = null
-                                    onSwipeFeedbackChanged(PhotoSwipeFeedback())
-                                    scope.launch { onDeckPromotionChanged(0f) }
-                                    scope.launch { offsetX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)) }
-                                    scope.launch { offsetY.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)) }
+                                    settleCard(releaseVelocity)
                                 } else {
-                                    scope.launch { onDeckPromotionChanged(1f) }
                                     val flingX = (velocity.x * 0.14f).coerceIn(-520f, 520f)
                                     val flingY = (velocity.y * 0.14f).coerceIn(-520f, 520f)
                                     val flyOutX = (size.width.toFloat() + 560f + abs(flingX) * 0.35f).coerceAtLeast(1120f)
                                     val flyOutY = (size.height.toFloat() + 560f + abs(flingY) * 0.35f).coerceAtLeast(1280f)
                                     val targetX = when (action) {
-                                        SwipeAction.Keep -> if (offsetX.value < 0) -flyOutX else flyOutX
-                                        else -> (offsetX.value + flingX).coerceIn(-520f, 520f)
+                                        SwipeAction.Keep -> if (release.x < 0) -flyOutX else flyOutX
+                                        else -> (release.x + flingX).coerceIn(-520f, 520f)
                                     }
                                     val targetY = when (action) {
                                         SwipeAction.Delete -> if (settings.gestureDirection == GestureDirection.DEFAULT) -flyOutY else flyOutY
                                         SwipeAction.Favorite -> if (settings.gestureDirection == GestureDirection.DEFAULT) flyOutY else -flyOutY
-                                        SwipeAction.Keep -> offsetY.value
+                                        SwipeAction.Keep -> release.y
                                     }
-                                    actionCommitted = true
-                                    onActionCommitted(action)
-                                    activeHint = null
-                                    onSwipeFeedbackChanged(PhotoSwipeFeedback())
-                                    lastZone = ""
-                                    scope.launch {
-                                        val xJob = launch { offsetX.animateTo(targetX, tween(190, easing = FastOutSlowInEasing)) }
-                                        val yJob = launch { offsetY.animateTo(targetY, tween(190, easing = FastOutSlowInEasing)) }
-                                        xJob.join()
-                                        yJob.join()
-                                        onAction(action, offsetX.value, offsetY.value, targetX, targetY)
-                                    }
+                                    latestActionCommitted(action)
+                                    actionCommitted = latestAction(action, release, Offset(targetX, targetY), releaseVelocity)
+                                    if (!actionCommitted) settleCard()
                                 }
                             }
                         }
@@ -863,6 +845,17 @@ fun SwipePhotoCard(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(photoRatio)
+                .morphAnchor(
+                    id = "photo:" + photo.id,
+                    cornerRadius = 26.dp,
+                    color = Color.Black,
+                    photo = MorphPhoto(
+                        photoId = photo.id,
+                        version = photo.updatedAt,
+                        painter = displayedPhoto.takeUnless { photo.isGif || inlineMotionFirstFrameRendered },
+                        regionViewerCandidate = !photo.isGif && isLongImageCandidate(photo.width, photo.height, photo.mimeType),
+                    ),
+                )
                 .clip(cardShape)
         ) {
             val motionPreview = inlineMotionSource
@@ -892,7 +885,12 @@ fun SwipePhotoCard(
                     },
                 )
             } else {
-                PhotoFitImageWithSoftFill(photo = photo, modifier = Modifier.fillMaxSize(), contentDescription = photo.displayName)
+                PhotoFitImageWithSoftFill(
+                    photo = photo,
+                    modifier = Modifier.fillMaxSize(),
+                    contentDescription = photo.displayName,
+                    onImageLoaded = { displayedPhoto = it },
+                )
             }
             val waitingForMotionFrame = motionPreview != null && !inlineMotionFirstFrameRendered
             if (canInlinePlayMotion && (inlineMotionLoading || waitingForMotionFrame || inlineMotionUnavailable)) {
@@ -915,44 +913,27 @@ fun SwipePhotoCard(
 @Composable
 private fun ExitingPhotoOverlay(
     exiting: ExitingPhotoCard,
+    progress: () -> Float,
     modifier: Modifier = Modifier,
-    onFinished: () -> Unit,
 ) {
-    val offsetX = remember(exiting.sequence) { Animatable(exiting.startX) }
-    val offsetY = remember(exiting.sequence) { Animatable(exiting.startY) }
     val ratio = remember(exiting.photo.id, exiting.photo.width, exiting.photo.height, exiting.photo.exifWidth, exiting.photo.exifHeight, exiting.photo.exifOrientation) {
         photoDisplayAspectRatio(exiting.photo)
     }
-
-    LaunchedEffect(exiting.sequence) {
-        val xJob = launch {
-            offsetX.animateTo(exiting.targetX, tween(260, easing = FastOutSlowInEasing))
-        }
-        val yJob = launch {
-            offsetY.animateTo(exiting.targetY, tween(260, easing = FastOutSlowInEasing))
-        }
-        xJob.join()
-        yJob.join()
-        onFinished()
-    }
-
     Box(
         modifier = modifier
             .graphicsLayer {
-                translationX = offsetX.value
-                translationY = offsetY.value
-                rotationZ = (offsetX.value / 34f).coerceIn(-16f, 16f)
-                val distance = (abs(offsetX.value) + abs(offsetY.value)).coerceAtMost(520f) / 520f
-                scaleX = 1f - distance * 0.035f
-                scaleY = 1f - distance * 0.035f
+                val fraction = progress().coerceIn(0f, 1f)
+                val offset = exiting.start + (exiting.target - exiting.start) * fraction
+                positionPhotoCard((1f - exiting.slotProgress) * (1f - fraction), offset)
             }
             .aspectRatio(ratio)
-            .clip(RoundedCornerShape(32.dp)),
+            .clip(RoundedCornerShape(26.dp))
+            .clearAndSetSemantics {},
     ) {
         PhotoFitImageWithSoftFill(
             photo = exiting.photo,
             modifier = Modifier.fillMaxSize(),
-            contentDescription = exiting.photo.displayName,
+            contentDescription = null,
         )
     }
 }
@@ -962,6 +943,7 @@ private fun PhotoFitImageWithSoftFill(
     photo: PhotoEntity,
     modifier: Modifier = Modifier,
     contentDescription: String? = photo.displayName,
+    onImageLoaded: ((Painter) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val model = remember(photo.mediaStoreId, photo.updatedAt) {
@@ -973,6 +955,7 @@ private fun PhotoFitImageWithSoftFill(
             contentDescription = contentDescription,
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop,
+            onSuccess = onImageLoaded?.let { report -> { state -> report(state.painter) } },
         )
     }
 }

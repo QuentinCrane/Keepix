@@ -1,23 +1,20 @@
 package com.futureape.kanleme.ui.navigation
 
 import android.app.Activity
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -36,8 +33,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -47,12 +47,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.core.view.WindowCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavController
 import androidx.navigation.NavType
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NamedNavArgument
@@ -71,6 +74,7 @@ import com.futureape.kanleme.ui.components.LocalMorphAnimationsEnabled
 import com.futureape.kanleme.data.settings.PhotoCleanMode
 import com.futureape.kanleme.ui.components.MorphRegistry
 import com.futureape.kanleme.ui.components.MorphDestination
+import com.futureape.kanleme.ui.components.MorphMotion
 import com.futureape.kanleme.ui.screens.CleanHomeScreen
 import com.futureape.kanleme.ui.screens.FavoritesScreen
 import com.futureape.kanleme.ui.screens.MeScreen
@@ -112,18 +116,25 @@ fun KanlemeApp(initialShortcutTarget: String?, shortcutNonce: Long = 0L, viewMod
     val messageText = message?.asString()
     var visibleMessage by remember { mutableStateOf<String?>(null) }
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val animationsEnabled = settings.photoCleanMode != PhotoCleanMode.PERFORMANCE
     val todayInHistoryPhotos by viewModel.todayInHistoryPhotos.collectAsStateWithLifecycle()
     val todayInHistoryVideos by viewModel.todayInHistoryVideos.collectAsStateWithLifecycle()
     val backStack by navController.currentBackStackEntryAsState()
-    backStack?.let { morphRegistry.navigateTo(it.id) }
     val current = backStack?.destination?.route ?: Destinations.HOME
+    if (current in advancedProfileRoutes) {
+        AdvancedSystemBars()
+    }
+    val navIndex = NavigationContract.primaryRoutes.indexOf(current)
+    var lastNavIndex by remember { mutableIntStateOf(0) }
+    SideEffect { if (navIndex >= 0) lastNavIndex = navIndex }
     val windowSize = LocalWindowInfo.current.containerSize
     val density = LocalDensity.current
     val screenWidthDp = with(density) { windowSize.width.toDp() }
     val screenHeightDp = with(density) { windowSize.height.toDp() }
     // 平板竖屏仍使用底部 Dock；只有横屏或超宽屏才切换到左侧 Rail。
-    val useSideRail = screenWidthDp >= 840.dp && screenWidthDp > screenHeightDp && current in setOf(Destinations.HOME, Destinations.ME)
-    val homeBottomPadding = if (useSideRail) 30.dp else 108.dp
+    val hasSideRailSpace = screenWidthDp >= 840.dp && screenWidthDp > screenHeightDp
+    val useSideRail = hasSideRailSpace && current in setOf(Destinations.HOME, Destinations.ME)
+    val homeBottomPadding = if (hasSideRailSpace) 30.dp else 108.dp
     val haptic = rememberHapticKit(settings)
     val openTodayInHistory = {
         if (todayInHistoryPhotos.isNotEmpty() || todayInHistoryVideos.isNotEmpty()) {
@@ -133,6 +144,34 @@ fun KanlemeApp(initialShortcutTarget: String?, shortcutNonce: Long = 0L, viewMod
         }
     }
     val transitionBackdrop = Color.Black
+    val popMotion: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
+        val sourceIsPrimary = initialState.destination.route in NavigationContract.primaryRoutes
+        when {
+            !animationsEnabled -> ExitTransition.None
+            sourceIsPrimary && targetState.destination.route in NavigationContract.primaryRoutes -> {
+                fadeOut(tween(MorphMotion.PeerMillis, easing = MorphMotion.Easing))
+            }
+            !sourceIsPrimary && morphRegistry.hasOrigin(targetState.id, initialState.id) -> ExitTransition.None
+            else -> fadeOut(tween(MorphMotion.PageMillis, easing = MorphMotion.Easing)) +
+                slideOutVertically(tween(MorphMotion.PageMillis, easing = MorphMotion.Easing)) { it / 60 }
+        }
+    }
+
+    DisposableEffect(navController, viewModel, morphRegistry) {
+        var photoSessionOpen = false
+        val listener = NavController.OnDestinationChangedListener { controller, destination, _ ->
+            controller.currentBackStackEntry?.let { morphRegistry.navigateTo(it.id) }
+            val photoStillOpen = destination.route == Destinations.PHOTO ||
+                (photoSessionOpen && runCatching { controller.getBackStackEntry(Destinations.PHOTO) }.isSuccess)
+            if (photoSessionOpen && !photoStillOpen) {
+                viewModel.resetPhotoSessionDateMode()
+                viewModel.finishPhotoCleaningSession()
+            }
+            photoSessionOpen = photoStillOpen
+        }
+        navController.addOnDestinationChangedListener(listener)
+        onDispose { navController.removeOnDestinationChangedListener(listener) }
+    }
 
     LaunchedEffect(pendingMediaAuthorization?.request?.operationId) {
         val pending = pendingMediaAuthorization ?: return@LaunchedEffect
@@ -179,7 +218,7 @@ fun KanlemeApp(initialShortcutTarget: String?, shortcutNonce: Long = 0L, viewMod
                 },
             ) {
             CompositionLocalProvider(LocalMorphRegistry provides morphRegistry, LocalMorphOwner provides (backStack?.id ?: "root"),
-                LocalMorphAnimationsEnabled provides (settings.photoCleanMode != PhotoCleanMode.PERFORMANCE)) {
+                LocalMorphAnimationsEnabled provides animationsEnabled) {
             Box(Modifier.fillMaxSize().background(transitionBackdrop)) {
             NavHost(
                 navController = navController,
@@ -187,25 +226,31 @@ fun KanlemeApp(initialShortcutTarget: String?, shortcutNonce: Long = 0L, viewMod
                 modifier = Modifier.fillMaxSize()
                     .background(transitionBackdrop),
                 enterTransition = {
-                    val direction = primaryTabDirection(initialState.destination.route, targetState.destination.route)
-                    if (direction == null) EnterTransition.None
-                    else slideInHorizontally(animationSpec = tween(260)) { direction * it }
+                    val targetIsPrimary = targetState.destination.route in NavigationContract.primaryRoutes
+                    when {
+                        !animationsEnabled -> EnterTransition.None
+                        initialState.destination.route in NavigationContract.primaryRoutes && targetIsPrimary -> {
+                            fadeIn(tween(MorphMotion.PeerMillis, easing = MorphMotion.Easing))
+                        }
+                        !targetIsPrimary && morphRegistry.hasOrigin(initialState.id, targetState.id) -> EnterTransition.None
+                        else -> fadeIn(tween(MorphMotion.PageMillis, easing = MorphMotion.Easing)) +
+                            slideInVertically(tween(MorphMotion.PageMillis, easing = MorphMotion.Easing)) {
+                                it / 60
+                            }
+                    }
                 },
                 exitTransition = {
-                    val direction = primaryTabDirection(initialState.destination.route, targetState.destination.route)
-                    if (direction == null) ExitTransition.None
-                    else slideOutHorizontally(animationSpec = tween(260)) { -direction * it }
+                    when {
+                        !animationsEnabled -> ExitTransition.None
+                        targetState.destination.route !in NavigationContract.primaryRoutes &&
+                            morphRegistry.hasOrigin(initialState.id, targetState.id) -> MorphMotion.anchoredExit()
+                        else -> ExitTransition.KeepUntilTransitionsFinished
+                    }
                 },
-                popEnterTransition = {
-                    val direction = primaryTabDirection(initialState.destination.route, targetState.destination.route)
-                    if (direction == null) EnterTransition.None
-                    else slideInHorizontally(animationSpec = tween(260)) { direction * it }
-                },
-                popExitTransition = {
-                    val direction = primaryTabDirection(initialState.destination.route, targetState.destination.route)
-                    if (direction == null) ExitTransition.None
-                    else slideOutHorizontally(animationSpec = tween(260)) { -direction * it }
-                },
+                popEnterTransition = { EnterTransition.None },
+                popExitTransition = popMotion,
+                predictivePopEnterTransition = { _ -> EnterTransition.None },
+                predictivePopExitTransition = { _ -> popMotion(this) },
             ) {
                 morphComposable(Destinations.HOME, morphEnabled = false) {
                     CleanHomeScreen(
@@ -245,7 +290,7 @@ fun KanlemeApp(initialShortcutTarget: String?, shortcutNonce: Long = 0L, viewMod
                 morphComposable(Destinations.VIDEO, morphEnabled = false) {
                     VideoCleanScreen(
                         viewModel,
-                        bottomContentPadding = if (useSideRail) 28.dp else 112.dp,
+                        bottomContentPadding = 112.dp,
                         onBack = {
                             viewModel.setHomeMediaTab("photo")
                             navController.popBackStack(Destinations.HOME, false)
@@ -346,73 +391,82 @@ fun KanlemeApp(initialShortcutTarget: String?, shortcutNonce: Long = 0L, viewMod
                 morphComposable(Destinations.ANNUAL) { AnnualReportScreen(viewModel, onBack = { navController.popBackStack() }) }
             }
 
-            if (current in setOf(Destinations.HOME, Destinations.VIDEO, Destinations.ME) && morphRegistry.modalDepth == 0) {
-                val navItems = listOf(
-                    stringResource(R.string.nav_photos) to Icons.Rounded.PhotoLibrary,
-                    stringResource(R.string.nav_videos) to Icons.Rounded.Movie,
-                    stringResource(R.string.nav_me) to Icons.Rounded.Person,
-                )
-                val selectedNavIndex = when (current) {
-                    Destinations.VIDEO -> 1
-                    Destinations.ME -> 2
-                    else -> 0
-                }
-                val onNavSelected: (Int) -> Unit = { index ->
-                    when (index) {
-                        1 -> {
-                            if (current != Destinations.VIDEO) {
-                                haptic.tick()
-                                viewModel.startVideoCleaningSession()
-                                navController.navigate(Destinations.VIDEO) {
-                                    launchSingleTop = true
-                                }
+            val showPrimaryNavigation = navIndex >= 0 && morphRegistry.modalDepth == 0
+            val showRail = showPrimaryNavigation && useSideRail
+            val showDock = showPrimaryNavigation && !useSideRail
+            val chromeDuration = if (animationsEnabled) MorphMotion.PeerMillis else 0
+            val navItems = listOf(
+                stringResource(R.string.nav_photos) to Icons.Rounded.PhotoLibrary,
+                stringResource(R.string.nav_videos) to Icons.Rounded.Movie,
+                stringResource(R.string.nav_me) to Icons.Rounded.Person,
+            )
+            val selectedNavIndex = if (navIndex >= 0) navIndex else lastNavIndex
+            val onNavSelected: (Int) -> Unit = { index ->
+                val activeRoute = navController.currentBackStackEntry?.destination?.route
+                when (index) {
+                    1 -> {
+                        if (activeRoute != Destinations.VIDEO) {
+                            haptic.tick()
+                            viewModel.startVideoCleaningSession()
+                            navController.navigate(Destinations.VIDEO) {
+                                launchSingleTop = true
                             }
                         }
-                        else -> {
-                            val target = if (index == 2) Destinations.ME else Destinations.HOME
-                            if (index == 0 && settings.homeMediaTab != "photo") {
-                                haptic.tick()
-                                viewModel.setHomeMediaTab("photo")
-                            } else if (target != current) {
-                                haptic.tick()
+                    }
+                    else -> {
+                        val target = if (index == 2) Destinations.ME else Destinations.HOME
+                        if (index == 0 && settings.homeMediaTab != "photo") {
+                            haptic.tick()
+                            viewModel.setHomeMediaTab("photo")
+                        } else if (target != activeRoute) {
+                            haptic.tick()
+                        }
+                        if (index == 0 && activeRoute == Destinations.VIDEO) {
+                            viewModel.setHomeMediaTab("photo")
+                            if (!navController.popBackStack(Destinations.HOME, false)) {
+                                navController.navigate(Destinations.HOME) { launchSingleTop = true }
                             }
-                            if (index == 0 && current == Destinations.VIDEO) {
-                                viewModel.setHomeMediaTab("photo")
-                                if (!navController.popBackStack(Destinations.HOME, false)) {
-                                    navController.navigate(Destinations.HOME) { launchSingleTop = true }
-                                }
-                            } else {
-                                navController.navigate(target) {
-                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
+                        } else if (target != activeRoute) {
+                            navController.navigate(target) {
+                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
                             }
                         }
                     }
                 }
-                if (useSideRail) {
-                    FloatingGlassRail(
-                        selectedIndex = selectedNavIndex,
-                        items = navItems,
-                        onSelected = onNavSelected,
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .zIndex(100f)
-                            .padding(start = 10.dp, top = 92.dp, bottom = 92.dp),
-                    )
-                } else {
-                    FloatingGlassNav(
-                        selectedIndex = selectedNavIndex,
-                        items = navItems,
-                        onSelected = onNavSelected,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .zIndex(100f)
-                            .navigationBarsPadding()
-                            .padding(bottom = 18.dp),
-                    )
-                }
+            }
+            AnimatedVisibility(
+                visible = showRail,
+                modifier = Modifier.align(Alignment.CenterStart).zIndex(100f),
+                enter = fadeIn(tween(chromeDuration)),
+                exit = fadeOut(tween(chromeDuration)),
+            ) {
+                FloatingGlassRail(
+                    selectedIndex = selectedNavIndex,
+                    items = navItems,
+                    onSelected = onNavSelected,
+                    enabled = showRail,
+                    modifier = Modifier.padding(start = 10.dp, top = 92.dp, bottom = 92.dp)
+                        .then(if (showRail) Modifier else Modifier.clearAndSetSemantics {}),
+                )
+            }
+            AnimatedVisibility(
+                visible = showDock,
+                modifier = Modifier.align(Alignment.BottomCenter).zIndex(100f),
+                enter = fadeIn(tween(chromeDuration)),
+                exit = fadeOut(tween(chromeDuration)),
+            ) {
+                FloatingGlassNav(
+                    selectedIndex = selectedNavIndex,
+                    items = navItems,
+                    onSelected = onNavSelected,
+                    enabled = showDock,
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .padding(bottom = 18.dp)
+                        .then(if (showDock) Modifier else Modifier.clearAndSetSemantics {}),
+                )
             }
             NonBlockingStatusChip(
                 message = visibleMessage,
@@ -466,22 +520,6 @@ private fun NonBlockingStatusChip(
     }
 }
 
-private fun primaryTabDirection(fromRoute: String?, toRoute: String?): Int? {
-    fun index(route: String?): Int? = when (route) {
-        Destinations.HOME -> 0
-        Destinations.VIDEO -> 1
-        Destinations.ME -> 2
-        else -> null
-    }
-    val from = index(fromRoute) ?: return null
-    val to = index(toRoute) ?: return null
-    return when {
-        from == to -> null
-        to > from -> 1
-        else -> -1
-    }
-}
-
 private fun NavGraphBuilder.morphComposable(
     route: String,
     arguments: List<NamedNavArgument> = emptyList(),
@@ -490,8 +528,7 @@ private fun NavGraphBuilder.morphComposable(
 ) {
     composable(route = route, arguments = arguments) { entry ->
         val animatedScope = this
-        val background = if (route in setOf(Destinations.PHOTO, Destinations.VIDEO, Destinations.VIEWER,
-                Destinations.ADVANCED, Destinations.ADVANCED_PHOTO, Destinations.ADVANCED_VIDEO, Destinations.ADVANCED_RANDOM_VIDEO, Destinations.OPEN_SOURCE))
+        val background = if (route in advancedProfileRoutes || route in setOf(Destinations.PHOTO, Destinations.VIDEO, Destinations.VIEWER))
             Color.Black else MaterialTheme.colorScheme.background
         val window = LocalWindowInfo.current.containerSize
         val density = LocalDensity.current
@@ -501,6 +538,30 @@ private fun NavGraphBuilder.morphComposable(
         MorphDestination(entry.id, animatedScope, background, imageDestination = route == Destinations.VIEWER,
             morphEnabled = morphEnabled) {
             Box(Modifier.fillMaxSize().padding(start = if (useRail) 92.dp else 0.dp)) { content(animatedScope, entry) }
+        }
+    }
+}
+
+private val advancedProfileRoutes = setOf(
+    Destinations.ADVANCED,
+    Destinations.ADVANCED_PHOTO,
+    Destinations.ADVANCED_VIDEO,
+    Destinations.ADVANCED_RANDOM_VIDEO,
+    Destinations.OPEN_SOURCE,
+)
+
+@Composable
+private fun AdvancedSystemBars() {
+    val window = LocalActivity.current?.window ?: return
+    DisposableEffect(window) {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        val lightStatusBar = controller.isAppearanceLightStatusBars
+        val lightNavigationBar = controller.isAppearanceLightNavigationBars
+        controller.isAppearanceLightStatusBars = false
+        controller.isAppearanceLightNavigationBars = false
+        onDispose {
+            controller.isAppearanceLightStatusBars = lightStatusBar
+            controller.isAppearanceLightNavigationBars = lightNavigationBar
         }
     }
 }

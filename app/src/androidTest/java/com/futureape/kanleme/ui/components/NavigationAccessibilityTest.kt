@@ -12,6 +12,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -87,5 +89,36 @@ class NavigationAccessibilityTest {
         assertTrue(videoNode.fetchSemanticsNode().config.contains(SemanticsProperties.Focused))
         videoNode.performClick()
         composeRule.runOnIdle { assertEquals(1, selectedIndex.intValue) }
+    }
+
+    @Test
+    fun changingTabsDuringMotionUpdatesSelectionImmediately() {
+        val selectedIndex = mutableIntStateOf(0)
+        composeRule.setContent {
+            KanlemeTheme {
+                FloatingGlassNav(
+                    selectedIndex = selectedIndex.intValue,
+                    items = listOf(
+                        "照片" to Icons.Rounded.PhotoLibrary,
+                        "视频" to Icons.Rounded.Movie,
+                        "我的" to Icons.Rounded.Person,
+                    ),
+                    onSelected = { selectedIndex.intValue = it },
+                )
+            }
+        }
+        composeRule.mainClock.autoAdvance = false
+        val photos = composeRule.onNodeWithContentDescription("照片")
+        val videos = composeRule.onNodeWithContentDescription("视频")
+        val profile = composeRule.onNodeWithContentDescription("我的")
+
+        videos.performClick()
+        composeRule.mainClock.advanceTimeBy(48)
+        videos.assertIsSelected()
+        profile.performClick()
+        composeRule.mainClock.advanceTimeBy(48)
+        profile.assertIsSelected()
+        videos.assertIsNotSelected()
+        photos.assertIsNotSelected()
     }
 }

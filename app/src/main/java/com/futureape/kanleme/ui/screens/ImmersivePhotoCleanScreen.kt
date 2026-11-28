@@ -171,16 +171,18 @@ internal fun ImmersivePhotoCleanContent(
     onBack: () -> Unit,
     onOpenPhoto: (PhotoEntity) -> Unit,
     onSwipeFeedbackChanged: (PhotoSwipeFeedback) -> Unit,
-    photoSwipeFeedback: PhotoSwipeFeedback,
+    photoSwipeFeedback: () -> PhotoSwipeFeedback,
     onOpenDayMemory: () -> Unit,
     onTopCardPositioned: (Rect) -> Unit,
     onUndoAnimationConsumed: (Long) -> Unit,
     onActionCommitted: (SwipeAction) -> Unit = {},
-    onAction: (PhotoEntity, SwipeAction, Float, Float, Float, Float) -> Unit,
+    onAction: (PhotoEntity, SwipeAction, Float, Float) -> Boolean,
+    onDeckExitFinished: () -> Unit,
     onQuickAction: (SwipeAction) -> Unit = {},
     onShare: () -> Unit,
     onUndo: () -> Unit,
     onToggleFocus: () -> Unit,
+    dateFilterLabel: String,
     onDateClick: () -> Unit,
     onFolderClick: () -> Unit,
 ) {
@@ -190,23 +192,11 @@ internal fun ImmersivePhotoCleanContent(
     val deleteActionLabel = stringResource(R.string.a11y_delete)
     val focusMode = settings.photoFocusMode
     val runtimePolicy = settings.toPhotoCleanRuntimePolicy()
-    var entered by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { entered = true }
-    val enterScale by animateFloatAsState(
-        targetValue = if (!runtimePolicy.animateEntry || entered) 1f else 0.96f,
-        animationSpec = tween(360, easing = FastOutSlowInEasing),
-        label = "photo_clean_enter_scale",
-    )
-    val enterOffsetY by animateFloatAsState(
-        targetValue = if (!runtimePolicy.animateEntry || entered) 0f else 30f,
-        animationSpec = tween(360, easing = FastOutSlowInEasing),
-        label = "photo_clean_enter_y",
-    )
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (runtimePolicy.showImmersiveBackground) {
             Crossfade(
                 targetState = currentPhoto,
-                animationSpec = tween(durationMillis = 520),
+                animationSpec = tween(260, easing = FastOutSlowInEasing),
                 label = "keepix_photo_background",
             ) { photo ->
                 val backgroundModel = remember(photo.mediaStoreId, photo.updatedAt) {
@@ -304,7 +294,7 @@ internal fun ImmersivePhotoCleanContent(
                                         onSelected = onMediaSelected,
                                     )
                                     KeepixTopPill(
-                                        label = photoMediaKindLabel(currentPhoto),
+                                        label = dateFilterLabel,
                                         trailing = remaining.toString(),
                                         onClick = onDateClick,
                                     )
@@ -358,11 +348,6 @@ internal fun ImmersivePhotoCleanContent(
                             .fillMaxHeight(if (focusMode) 0.78f else 0.68f)
                             .padding(top = 62.dp, bottom = if (focusMode) 46.dp else 146.dp)
                     })
-                        .graphicsLayer {
-                            scaleX = enterScale
-                            scaleY = enterScale
-                            translationY = enterOffsetY
-                        }
                         .semantics(mergeDescendants = true) {
                             role = Role.Button
                             customActions = listOf(
@@ -388,7 +373,8 @@ internal fun ImmersivePhotoCleanContent(
                     undoAnimation = undoAnimation,
                     onUndoAnimationConsumed = onUndoAnimationConsumed,
                     onActionCommitted = onActionCommitted,
-                        onAction = onAction,
+                    onExitFinished = onDeckExitFinished,
+                    onAction = onAction,
                 )
 
                 AnimatedVisibility(
@@ -1261,7 +1247,12 @@ private fun KeepixTopPill(label: String, trailing: String, onClick: () -> Unit) 
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            Text(label.ifBlank { stringResource(R.string.immersive_photo_label) }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Icon(
+                Icons.Rounded.CalendarMonth,
+                contentDescription = stringResource(R.string.photo_date_filter_title),
+                modifier = Modifier.size(17.dp),
+            )
+            Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
             Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.22f), contentColor = Color.White) {
                 Text(
                     trailing,

@@ -89,7 +89,11 @@ import com.futureape.kanleme.ui.util.resolveMotionPhotoPlaybackSource
 import com.futureape.kanleme.ui.util.photoMediaKindLabel
 import com.futureape.kanleme.ui.util.openPhotoInSystemGallery
 import com.futureape.kanleme.ui.components.MorphPanel
+import com.futureape.kanleme.ui.components.LocalMorphOwner
+import com.futureape.kanleme.ui.components.LocalMorphRegistry
 import com.futureape.kanleme.ui.components.morphAnchor
+import com.futureape.kanleme.ui.components.LocalMovingMorphPhoto
+import com.futureape.kanleme.ui.components.MorphPhoto
 import com.futureape.kanleme.ui.util.shareMedia
 import com.futureape.kanleme.ui.viewmodel.KanlemeViewModel
 import androidx.media3.common.AudioAttributes
@@ -163,6 +167,14 @@ fun PhotoViewerScreen(
     val currentPhoto = photos.getOrNull(pagerState.currentPage.coerceIn(0, photos.lastIndex))
 
     var zoomedPhotoId by remember { mutableStateOf<Long?>(null) }
+    val morphRegistry = LocalMorphRegistry.current
+    val morphOwner = LocalMorphOwner.current
+    val morphSource = morphRegistry?.originFor(morphOwner)?.photo
+    val returnOriginAvailable = currentPhoto?.id == initialPhotoId && zoomedPhotoId == null
+    DisposableEffect(morphRegistry, morphOwner, returnOriginAvailable) {
+        morphRegistry?.setReturnOriginAvailable(morphOwner, returnOriginAvailable)
+        onDispose { morphRegistry?.setReturnOriginAvailable(morphOwner, true) }
+    }
     LaunchedEffect(pagerState.currentPage) { zoomedPhotoId = null }
     LaunchedEffect(currentPhoto?.id) {
         if (currentPhoto == null) {
@@ -192,6 +204,7 @@ fun PhotoViewerScreen(
             ZoomableViewerPhoto(
                 photo = photo,
                 modifier = Modifier.fillMaxSize(),
+                morphSource = morphSource?.takeIf { it.photoId == photo.id },
                 onZoomChanged = onZoomChanged,
             )
         }
@@ -361,6 +374,7 @@ private fun ViewerAction(
 private fun ZoomableViewerPhoto(
     photo: PhotoEntity,
     modifier: Modifier = Modifier,
+    morphSource: MorphPhoto?,
     onZoomChanged: (Boolean) -> Unit,
 ) {
     var scale by remember(photo.id) { mutableStateOf(1f) }
@@ -373,9 +387,10 @@ private fun ZoomableViewerPhoto(
     var longPreviewZoomed by remember(photo.id, photo.uri) { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val movingPhoto = LocalMovingMorphPhoto.current?.takeIf { it.photoId == photo.id }
     val canPlayMotion = (photo.isMotionPhoto || photo.motionPhotoNeedsDetection || photo.isSeparateVideo || !photo.motionVideoUri.isNullOrBlank()) && !photo.isGif
     val useLongPreview = !longPreviewFailed && !photo.isGif &&
-        isLongImageCandidate(photo.width, photo.height, photo.mimeType)
+        (morphSource?.usesRegionViewer ?: isLongImageCandidate(photo.width, photo.height, photo.mimeType))
 
     fun playMotion() {
         if (!canPlayMotion || motionLoading) return
@@ -474,9 +489,11 @@ private fun ZoomableViewerPhoto(
                 AsyncImage(
                     model = photoImageRequest(context, photo, "viewer_photo", 1440, 1920),
                     contentDescription = photo.displayName,
+                    placeholder = morphSource?.painter,
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
+                            alpha = if (movingPhoto?.isMoving?.invoke() == true) 0f else 1f
                             scaleX = scale
                             scaleY = scale
                             translationX = offset.x

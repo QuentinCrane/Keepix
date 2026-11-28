@@ -355,6 +355,7 @@ class KanlemeViewModel @Inject constructor(
     private var photoDeckPreviewScopeLoaded = false
     private var videoDeckPreviewScopeLoaded = false
     private var photoCleaningSessionActive = false
+    private var photoDateModeBeforeSession: String? = null
     private var photoDayMemoryWindowJob: Job? = null
     private var photoDeckGeneration = 0L
     private var videoDeckGeneration = 0L
@@ -1151,12 +1152,9 @@ class KanlemeViewModel @Inject constructor(
         val requestedScope = ensureRandomSeed(scope)
         _photoScope.value = requestedScope
         if (replaceWithEmpty && !samePhotoDeckScope(photoDeckScope, requestedScope)) {
+            invalidatePhotoDeckLoads()
             _photoDeck.value = emptyList()
             _photoDeckPreview.value = emptyList()
-            photoDeckScope = null
-            photoDeckPreviewScope = null
-            photoDeckPreviewScopeLoaded = false
-            _photoDeckPreviewReady.value = false
         }
         val showPreparing = _photoDeck.value.isEmpty()
         if (showPreparing) _photoDeckPreparing.value = true
@@ -1363,8 +1361,9 @@ class KanlemeViewModel @Inject constructor(
     }
 
     fun startPhotoCleaningSession() {
-        photoCleaningSessionActive = true
         val base = _photoScope.value
+        if (!photoCleaningSessionActive) photoDateModeBeforeSession = base.dateMode
+        photoCleaningSessionActive = true
         val session = ensureRandomSeed(base.copy(sortOrder = if (base.sortOrder.isBlank()) "random" else base.sortOrder))
         _photoScope.value = session
         _photoSessionActionCount.value = 0
@@ -1596,13 +1595,15 @@ class KanlemeViewModel @Inject constructor(
     }
 
     fun resetPhotoSessionDateMode() {
-        val nextScope = _photoScope.value.copy(dateMode = "all", todayInHistory = false)
-        _photoScope.value = nextScope
-        if (_photoDeck.value.isNotEmpty() && !samePhotoDeckScope(photoDeckScope, nextScope)) {
+        val currentScope = _photoScope.value
+        val dateMode = photoDateModeBeforeSession ?: settings.value.photoDateMode
+        val nextScope = currentScope.copy(dateMode = dateMode, todayInHistory = dateMode == "today_history")
+        if (currentScope != nextScope) {
             invalidatePhotoDeckLoads()
             _photoDeck.value = emptyList()
             _photoDeckPreview.value = emptyList()
-            _photoDeckPreviewReady.value = false
+            _photoDeckPreparing.value = false
+            _photoScope.value = nextScope
         }
     }
 

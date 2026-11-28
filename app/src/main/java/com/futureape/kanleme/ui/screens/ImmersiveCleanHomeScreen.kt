@@ -145,6 +145,7 @@ internal fun ImmersiveCleanHomeScreen(
     val context = LocalContext.current
     var menuExpanded by remember { mutableStateOf(false) }
     var menuPanel by remember { mutableStateOf(KeepixMenuPanel.ROOT) }
+    var showPhotoDatePicker by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(menuExpanded) {
         if (!menuExpanded) menuPanel = KeepixMenuPanel.ROOT
     }
@@ -219,6 +220,9 @@ internal fun ImmersiveCleanHomeScreen(
                                     KeepixQueueSelector(
                                         selectedIsPhoto = selectedIsPhoto,
                                         mediaType = photoScope.mediaType,
+                                        scopeLabel = if (selectedIsPhoto && photoScope.dateMode != "all") {
+                                            dateModeMenuLabel(photoScope.dateMode)
+                                        } else null,
                                         onClick = { menuExpanded = true },
                                     )
                                 }
@@ -272,6 +276,10 @@ internal fun ImmersiveCleanHomeScreen(
                             onPhotoDate(it)
                             menuExpanded = false
                         },
+                        onChoosePhotoDates = {
+                            menuExpanded = false
+                            showPhotoDatePicker = true
+                        },
                         onPhotoSort = {
                             onPhotoSort(it)
                             menuExpanded = false
@@ -296,6 +304,14 @@ internal fun ImmersiveCleanHomeScreen(
                 }
             }
         }
+        OrganizerDatePickerAnimatedOverlay(
+            visible = showPhotoDatePicker,
+            title = stringResource(R.string.photo_date_filter_title),
+            currentMode = photoScope.dateMode,
+            onApply = onPhotoDate,
+            onDismiss = { showPhotoDatePicker = false },
+            allowCustomRange = true,
+        )
     }
 }
 
@@ -321,6 +337,7 @@ private fun keepixPhotoAspectRatio(width: Int, height: Int): Float =
 private fun KeepixQueueSelector(
     selectedIsPhoto: Boolean,
     mediaType: String,
+    scopeLabel: String?,
     onClick: () -> Unit,
 ) {
     Surface(
@@ -339,11 +356,22 @@ private fun KeepixQueueSelector(
         ) {
             Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(19.dp), tint = Color.White.copy(alpha = 0.84f))
             Icon(if (selectedIsPhoto) Icons.Rounded.PhotoLibrary else Icons.Rounded.Movie, contentDescription = null, modifier = Modifier.size(22.dp), tint = Color.White)
-            Text(
-                if (selectedIsPhoto) photoTypeMenuLabel(mediaType) else stringResource(R.string.immersive_video_label),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Black,
-            )
+            Column {
+                Text(
+                    if (selectedIsPhoto) photoTypeMenuLabel(mediaType) else stringResource(R.string.immersive_video_label),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Black,
+                )
+                if (scopeLabel != null) {
+                    Text(
+                        scopeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
     }
 }
@@ -363,6 +391,7 @@ private fun KeepixQueueMenu(
     onVideoTab: () -> Unit,
     onPhotoType: (String) -> Unit,
     onPhotoDate: (String) -> Unit,
+    onChoosePhotoDates: () -> Unit,
     onPhotoSort: (String) -> Unit,
     onPhotoBatch: (Int) -> Unit,
     onVideoDate: (String) -> Unit,
@@ -419,11 +448,22 @@ private fun KeepixQueueMenu(
                 onClick = { togglePanel(KeepixMenuPanel.RANGE) },
             )
             AnimatedVisibility(visible = panel == KeepixMenuPanel.RANGE) {
-                KeepixChoiceList(
-                    options = listOf("all", "year", "month", "seven_days", "today_history").map { it to dateModeMenuLabel(it) },
-                    selected = activeDateMode,
-                    onSelect = { if (selectedIsPhoto) onPhotoDate(it) else onVideoDate(it) },
-                )
+                Column {
+                    if (selectedIsPhoto) {
+                        KeepixMenuRow(
+                            title = stringResource(R.string.organizer_custom_photo_dates),
+                            selected = activeDateMode.contains(':'),
+                            icon = Icons.Rounded.CalendarToday,
+                            showChevron = true,
+                            onClick = onChoosePhotoDates,
+                        )
+                    }
+                    KeepixChoiceList(
+                        options = listOf("all", "year", "month", "seven_days", "today_history").map { it to dateModeMenuLabel(it) },
+                        selected = activeDateMode,
+                        onSelect = { if (selectedIsPhoto) onPhotoDate(it) else onVideoDate(it) },
+                    )
+                }
             }
             KeepixMenuRow(
                 title = stringResource(R.string.immersive_sort_title),
@@ -541,7 +581,14 @@ private fun KeepixMenuRow(
             Icon(icon, contentDescription = null, modifier = Modifier.size(21.dp), tint = Color.White.copy(alpha = 0.88f))
             Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1)
             if (value != null) {
-                Text(value, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.62f), maxLines = 1)
+                Text(
+                    value,
+                    modifier = Modifier.weight(0.85f, fill = false),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.62f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             if (showChevron) {
                 Text(if (expanded) "⌃" else "›", style = MaterialTheme.typography.titleLarge, color = Color.White.copy(alpha = 0.56f), fontWeight = FontWeight.Bold)
@@ -567,7 +614,7 @@ private fun dateModeMenuLabel(mode: String): String = when (mode) {
     "month" -> stringResource(R.string.immersive_date_recent_month)
     "year" -> stringResource(R.string.immersive_date_recent_year)
     "today_history" -> stringResource(R.string.organizer_date_today_history)
-    else -> if (mode.startsWith("d:")) mode.removePrefix("d:").replace("-", "/") else stringResource(R.string.organizer_date_all)
+    else -> organizerDateModeLabel(mode)
 }
 
 private fun nextDateMode(mode: String): String = when (mode) {

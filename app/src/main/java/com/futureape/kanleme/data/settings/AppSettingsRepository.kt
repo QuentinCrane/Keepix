@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.futureape.kanleme.data.repository.PhotoDateRange
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -118,7 +119,7 @@ class AppSettingsRepository @Inject constructor(
     suspend fun setImmersiveBackground(value: Boolean) = editBoolean(Keys.immersiveBackground, value)
     suspend fun setPhotoCleanMode(value: PhotoCleanMode) = editString(Keys.photoCleanMode, value.name)
     suspend fun setHomeMediaTab(value: String) = editString(Keys.homeMediaTab, sanitizeTab(value))
-    suspend fun setPhotoDateMode(value: String) = editString(Keys.photoDateMode, sanitizeDateMode(value))
+    suspend fun setPhotoDateMode(value: String) = editString(Keys.photoDateMode, sanitizePhotoDateMode(value))
     suspend fun setPhotoMediaType(value: String) = editString(Keys.photoMediaType, sanitizePhotoMediaType(value))
     suspend fun setPhotoSortOrder(value: String) = editString(Keys.photoSortOrder, sanitizeSortOrder(value))
     suspend fun setPhotoSortOrderWithSeed(value: String, seed: Long) = context.kanlemeSettingsDataStore.edit { prefs ->
@@ -178,6 +179,10 @@ class AppSettingsRepository @Inject constructor(
 
     private fun sanitizeSortOrder(value: String?): String = if (value == "newest") "newest" else "random"
 
+    private fun sanitizePhotoDateMode(value: String?): String =
+        PhotoDateRange.fromDateMode(value.orEmpty().trim())?.toDateMode()
+            ?: sanitizeDateMode(value)
+
     private fun sanitizeDateMode(value: String?): String {
         val safe = value.orEmpty().trim()
         if (safe in setOf("all", "seven_days", "month", "year", "today_history")) return safe
@@ -226,7 +231,7 @@ class AppSettingsRepository @Inject constructor(
             immersiveBackground = this[Keys.immersiveBackground] ?: true,
             photoCleanMode = this[Keys.photoCleanMode].toEnum(PhotoCleanMode.NORMAL),
             homeMediaTab = sanitizeTab(this[Keys.homeMediaTab]),
-            photoDateMode = sanitizeDateMode(this[Keys.photoDateMode]),
+            photoDateMode = sanitizePhotoDateMode(this[Keys.photoDateMode]),
             photoMediaType = sanitizePhotoMediaType(this[Keys.photoMediaType]),
             photoSortOrder = sanitizeSortOrder(this[Keys.photoSortOrder]),
             photoRandomSeed = this[Keys.photoRandomSeed] ?: 1L,

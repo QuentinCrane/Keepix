@@ -581,7 +581,10 @@ class AppRepositoryImpl @Inject constructor(
 
     override suspend fun loadPhotoDeck(scope: CleaningScope): List<PhotoEntity> = withContext(Dispatchers.IO) {
         val settings = settingsRepository.settings.first()
-        val range = rangeFor(scope.dateMode)
+        val range = if (scope.dateMode.startsWith(PhotoDateRange.PREFIX)) {
+            val selectedDates = PhotoDateRange.fromDateMode(scope.dateMode) ?: return@withContext emptyList()
+            selectedDates.queryBounds()
+        } else rangeFor(scope.dateMode)
         val monthTokens = monthTokensForDateMode(scope.dateMode)
         val loadLimit = (
             scope.deckLoadWindow.takeIf { it > 0 }
