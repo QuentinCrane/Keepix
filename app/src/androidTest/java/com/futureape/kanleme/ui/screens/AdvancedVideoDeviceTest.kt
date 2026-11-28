@@ -419,7 +419,7 @@ class AdvancedVideoDeviceTest {
         composeRule.runOnIdle { viewModel.advancedVideos.selectFolders(setOf(video.folder)); viewModel.advancedVideos.scan() }
         composeRule.waitUntil(10_000) { viewModel.advancedVideos.state.value.hasScanned }
         composeRule.onNodeWithText(label(R.string.advanced_move)).performScrollTo().performClick()
-        assertTrue(enterSystemDirectory("move-target"))
+        assertTrue(enterSystemDirectory("Movies", "kanleme-advanced", "move-target"))
         screenshot("video-system-folder-picker", awaitCompose = false)
         assertTrue(clickNativeText("Use this folder", "USE THIS FOLDER", "使用此文件夹", "使用这个文件夹"))
         assertTrue(clickNativeText("Allow", "ALLOW", "允许"))
