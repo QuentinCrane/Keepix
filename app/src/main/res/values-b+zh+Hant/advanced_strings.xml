@@ -146,7 +146,7 @@
     <string name="advanced_bitrate_reference">參考 1–1.5×</string>
     <string name="advanced_bitrate_high">較高 ≥1.5×</string>
     <string name="advanced_bitrate_sort">碼率降序</string>
-    <string name="advanced_license_credit">AndroidX Media3 / ExoPlayer\nCopyright The Android Open Source Project\nApache License, Version 2.0\n使用既有 Media3 1.11.0 相依套件，參考官方 PlayerActivity 的建立、音訊焦點、進度儲存與釋放流程，改寫為 Compose 本機單影片檢視器</string>
+    <string name="advanced_license_credit">AndroidX Media3 / ExoPlayer\nCopyright The Android Open Source Project\nApache License, Version 2.0\n使用既有 Media3 1.11.1 相依套件，參考官方 PlayerActivity 的建立、音訊焦點、進度儲存與釋放流程，改寫為 Compose 本機單影片檢視器</string>
     <string name="advanced_source">上游儲存庫與範例</string>
     <string name="advanced_license_text">Apache 2.0 授權條款全文</string>
     <string name="advanced_delete">刪除</string>

@@ -8,7 +8,7 @@
 
 <p align="center">
   <img alt="Android" src="https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white">
-  <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.2.21-7F52FF?logo=kotlin&logoColor=white">
+  <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?logo=kotlin&logoColor=white">
   <img alt="Jetpack Compose" src="https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4">
   <img alt="Local First" src="https://img.shields.io/badge/privacy-local--first-111827">
   <img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-blue">
@@ -172,19 +172,19 @@ Version requirements:
 
 - `minSdk = 30`
 - `targetSdk = 36`
-- `compileSdk = 36`
+- `compileSdk = 37`
 - JDK 17
 
 Stack:
 
-- Kotlin `2.2.21`
-- Compose BOM `2026.06.00` (Material 3 is BOM-managed)
-- Room `2.8.4`
-- DataStore `1.2.1`
-- WorkManager `2.11.2`
-- Media3 `1.11.0`
-- Coil `3.3.0`
-- Hilt `2.56.1`
+- Kotlin `2.4.21`
+- Compose BOM `2026.11.01` (Material 3 is BOM-managed)
+- Room `2.8.5`
+- DataStore `1.3.0`
+- WorkManager `2.12.0`
+- Media3 `1.11.1`
+- Coil `3.6.3`
+- Hilt `2.60.1`
 
 Project layout:
 

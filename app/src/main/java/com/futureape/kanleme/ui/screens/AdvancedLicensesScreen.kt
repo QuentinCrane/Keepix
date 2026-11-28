@@ -36,7 +36,7 @@ fun AdvancedLicensesScreen(onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item { Text(stringResource(R.string.advanced_license_credit), style = MaterialTheme.typography.bodyLarge) }
             item {
-                TextButton(onClick = { runCatching { uriHandler.openUri("https://github.com/androidx/media/tree/1.11.0") } }) {
+                TextButton(onClick = { runCatching { uriHandler.openUri("https://github.com/androidx/media/tree/1.11.1") } }) {
                     Text(stringResource(R.string.advanced_source))
                 }
             }

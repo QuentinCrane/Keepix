@@ -146,7 +146,7 @@
     <string name="advanced_bitrate_reference">Reference 1–1.5×</string>
     <string name="advanced_bitrate_high">High ≥1.5×</string>
     <string name="advanced_bitrate_sort">Bitrate descending</string>
-    <string name="advanced_license_credit">AndroidX Media3 / ExoPlayer\nCopyright The Android Open Source Project\nApache License, Version 2.0\nUses the existing Media3 1.11.0 dependency. PlayerActivity initialization, audio focus, position saving and release patterns are adapted for a Compose local single-video viewer.</string>
+    <string name="advanced_license_credit">AndroidX Media3 / ExoPlayer\nCopyright The Android Open Source Project\nApache License, Version 2.0\nUses the existing Media3 1.11.1 dependency. PlayerActivity initialization, audio focus, position saving and release patterns are adapted for a Compose local single-video viewer.</string>
     <string name="advanced_source">Upstream repository and sample</string>
     <string name="advanced_license_text">Apache 2.0 license text</string>
     <string name="advanced_delete">Delete</string>
