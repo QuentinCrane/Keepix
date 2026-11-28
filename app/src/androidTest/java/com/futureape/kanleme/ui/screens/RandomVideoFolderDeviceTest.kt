@@ -62,7 +62,7 @@ class RandomVideoFolderDeviceTest {
             KanlemeTheme { RandomVideoFolderContent(testSession, onBack = {}, onPickerError = {}) }
         }
         composeRule.onNodeWithText(label(R.string.random_video_choose)).performClick()
-        assertTrue("Folder should appear in the system picker", clickNativeText(folderName))
+        assertTrue("Folder should appear in the system picker", enterSystemDirectory(folderName))
         assertTrue(clickNativeText("Use this folder", "USE THIS FOLDER", "使用此文件夹", "使用这个文件夹", "使用這個資料夾"))
         assertTrue(clickNativeText("Allow", "ALLOW", "允许", "允許"))
         composeRule.waitUntil(60_000) { ::session.isInitialized && session.state.value.playerVisible }

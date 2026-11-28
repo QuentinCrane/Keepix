@@ -68,6 +68,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
@@ -137,6 +138,7 @@ private fun VideoPlaylistViewer(
     onNext: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val activity = remember(context) { context.videoViewerActivity() }
     val configuration = LocalConfiguration.current
     val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -318,7 +320,7 @@ private fun VideoPlaylistViewer(
         }
         val onTemporaryFastPlaybackChange: (Boolean) -> Unit = { active ->
             player?.setPlaybackSpeed(if (active) 2f else speed)
-            if (active) showGestureHint(context.getString(R.string.advanced_gesture_hold_speed))
+            if (active) showGestureHint(resources.getString(R.string.advanced_gesture_hold_speed))
         }
         val onSeekPreviewChange: (Long?, Long) -> Unit = { previewPosition, duration ->
             seekPreview = previewPosition?.let { it to duration }
@@ -420,13 +422,13 @@ private fun VideoPlaylistViewer(
                             dialogWindow?.let { window ->
                                 window.attributes = window.attributes.apply { screenBrightness = value }
                             }
-                            showGestureHint(context.getString(R.string.advanced_gesture_brightness, (value * 100).roundToInt()))
+                            showGestureHint(resources.getString(R.string.advanced_gesture_brightness, (value * 100).roundToInt()))
                         }
                         view.onVolumeGesture = { value ->
                             volume = value
                             if (value > 0.01f) lastAudibleVolume = value
                             player?.volume = value
-                            showGestureHint(context.getString(R.string.advanced_gesture_volume, (value * 100).roundToInt()))
+                            showGestureHint(resources.getString(R.string.advanced_gesture_volume, (value * 100).roundToInt()))
                         }
                     },
                     onRelease = {
