@@ -451,9 +451,12 @@ private fun localizedTodayStatus(status: String): String = when (status) {
 }
 
 @Composable
-fun AnnualReportScreen(viewModel: KanlemeViewModel, onBack: () -> Unit) {
+fun AnnualReportScreen(
+    viewModel: KanlemeViewModel,
+    currentYear: Int = remember { Calendar.getInstance().get(Calendar.YEAR) },
+    onBack: () -> Unit,
+) {
     val report by viewModel.annualReport.collectAsStateWithLifecycle()
-    val currentYear = remember { Calendar.getInstance().get(Calendar.YEAR) }
     var selectedYear by rememberSaveable { mutableStateOf(currentYear) }
     var yearMenuExpanded by remember { mutableStateOf(false) }
     val availableYears = remember(currentYear) { (currentYear downTo (currentYear - 5)).toList() }

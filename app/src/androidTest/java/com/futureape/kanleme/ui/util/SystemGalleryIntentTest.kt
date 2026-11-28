@@ -7,6 +7,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.provider.MediaStore
+import androidx.test.annotation.UiThreadTest
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.futureape.kanleme.data.local.PhotoEntity
@@ -19,6 +20,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class SystemGalleryIntentTest {
     @Test
+    @UiThreadTest
     fun motionPhotoOpensOriginalImageWithItsStorageVolumeAndReadGrant() {
         val context = RecordingContext(Activity())
         val uri = "content://media/1234-5678/images/media/42"
@@ -41,6 +43,7 @@ class SystemGalleryIntentTest {
     }
 
     @Test
+    @UiThreadTest
     fun unsupportedReviewFallsBackToViewOfTheSameImage() {
         val context = RecordingContext(Activity()) { intent ->
             if (intent.action == MediaStore.ACTION_REVIEW) throw ActivityNotFoundException()
@@ -54,6 +57,7 @@ class SystemGalleryIntentTest {
     }
 
     @Test
+    @UiThreadTest
     fun rejectedExactMimeRetriesBroadMimeWithTheOriginalUri() {
         val context = RecordingContext(Activity()) { intent ->
             if (intent.action == MediaStore.ACTION_REVIEW) throw ActivityNotFoundException()

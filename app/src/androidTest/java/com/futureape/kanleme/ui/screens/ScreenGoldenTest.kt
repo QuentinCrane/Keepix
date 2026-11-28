@@ -1,5 +1,7 @@
 package com.futureape.kanleme.ui.screens
 
+import android.content.ContentResolver
+import android.content.Context
 import android.content.ContentValues
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -13,6 +15,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -21,17 +25,27 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.futureape.kanleme.MainActivity
+import com.futureape.kanleme.data.local.AppDatabase
+import com.futureape.kanleme.di.AppModule
 import com.futureape.kanleme.data.settings.ThemeMode
 import com.futureape.kanleme.ui.theme.KanlemeTheme
 import com.futureape.kanleme.ui.viewmodel.KanlemeViewModel
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.android.testing.UninstallModules
+import dagger.hilt.components.SingletonComponent
+import javax.inject.Singleton
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import java.io.File
@@ -45,11 +59,24 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 @HiltAndroidTest
+@UninstallModules(AppModule::class)
 class ScreenGoldenTest {
-    @get:Rule
+    @Module
+    @InstallIn(SingletonComponent::class)
+    object GoldenDataModule {
+        @Provides
+        @Singleton
+        fun database(@ApplicationContext context: Context): AppDatabase =
+            Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+
+        @Provides
+        fun resolver(@ApplicationContext context: Context): ContentResolver = context.contentResolver
+    }
+
+    @get:Rule(order = 0)
     val hiltRule = HiltAndroidRule(this)
 
-    @get:Rule
+    @get:Rule(order = 1)
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
@@ -233,8 +260,8 @@ class ScreenGoldenTest {
         AchievementsScreen(viewModel = viewModel, onBack = {})
     }
 
-    private fun assertAnnualReportGolden(surface: String, theme: String, themeMode: ThemeMode) = assertScreenGolden("annual_report", surface, theme, themeMode, readyText = "年度报告") { viewModel ->
-        AnnualReportScreen(viewModel = viewModel, onBack = {})
+    private fun assertAnnualReportGolden(surface: String, theme: String, themeMode: ThemeMode) = assertScreenGolden("annual_report", surface, theme, themeMode, readyText = InstrumentationRegistry.getInstrumentation().targetContext.getString(com.futureape.kanleme.R.string.annual_report_title, 2026)) { viewModel ->
+        AnnualReportScreen(viewModel = viewModel, currentYear = 2026, onBack = {})
     }
 
     private fun assertScreenGolden(
@@ -260,14 +287,19 @@ class ScreenGoldenTest {
                                 .testTag("screen-golden-root"),
                         ) {
                             val viewModel: KanlemeViewModel = hiltViewModel()
-                            content(viewModel)
+                            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+                                content(viewModel)
+                            }
                         }
                     }
                 }
             }
         }
         composeRule.waitForIdle()
-        readyText?.let { composeRule.onNodeWithText(it).fetchSemanticsNode() }
+        readyText?.let { text ->
+            composeRule.waitUntil(10_000) { composeRule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+            composeRule.waitForIdle()
+        }
         val actual = composeRule.onNodeWithTag("screen-golden-root").captureToImage().asAndroidBitmap()
         val outputDir = File(targetContext.filesDir, "screenshot-golden")
         outputDir.mkdirs()

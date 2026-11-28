@@ -3,7 +3,6 @@ package com.futureape.kanleme.ui.screens
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
-import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.View
 import android.view.ViewGroup
@@ -64,7 +63,7 @@ class RandomVideoFolderDeviceTest {
         }
         composeRule.onNodeWithText(label(R.string.random_video_choose)).performClick()
         assertTrue("Folder should appear in the system picker", clickNativeText(folderName))
-        assertTrue(clickNativeText("Use this folder", "USE THIS FOLDER", "使用此文件夹", "使用這個資料夾"))
+        assertTrue(clickNativeText("Use this folder", "USE THIS FOLDER", "使用此文件夹", "使用这个文件夹", "使用這個資料夾"))
         assertTrue(clickNativeText("Allow", "ALLOW", "允许", "允許"))
         composeRule.waitUntil(60_000) { ::session.isInitialized && session.state.value.playerVisible }
         assertEquals(setOf("direct-one.mp4", "direct-two.mp4", "nested.mp4"),
@@ -165,23 +164,4 @@ class RandomVideoFolderDeviceTest {
         return requireNotNull(result).getOrThrow()
     }
 
-    private fun clickNativeText(vararg texts: String): Boolean {
-        val deadline = SystemClock.uptimeMillis() + 45_000
-        while (SystemClock.uptimeMillis() < deadline) {
-            val root = instrumentation.uiAutomation.rootInActiveWindow
-            if (root != null) for (text in texts) {
-                for (node in root.findAccessibilityNodeInfosByText(text)) {
-                    if (!node.text.toString().equals(text, ignoreCase = true)) continue
-                    var target: android.view.accessibility.AccessibilityNodeInfo? = node
-                    while (target != null && !target.isClickable) target = target.parent
-                    if (target?.isEnabled == true && target.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)) {
-                        SystemClock.sleep(250)
-                        return true
-                    }
-                }
-            }
-            SystemClock.sleep(100)
-        }
-        return false
-    }
 }

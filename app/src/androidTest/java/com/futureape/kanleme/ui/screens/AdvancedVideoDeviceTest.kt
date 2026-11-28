@@ -421,7 +421,7 @@ class AdvancedVideoDeviceTest {
         composeRule.onNodeWithText(label(R.string.advanced_move)).performScrollTo().performClick()
         assertTrue(clickNativeText("move-target"))
         screenshot("video-system-folder-picker", awaitCompose = false)
-        assertTrue(clickNativeText("Use this folder", "USE THIS FOLDER", "使用此文件夹"))
+        assertTrue(clickNativeText("Use this folder", "USE THIS FOLDER", "使用此文件夹", "使用这个文件夹"))
         assertTrue(clickNativeText("Allow", "ALLOW", "允许"))
         screenshot("video-system-folder-selected")
         composeRule.waitUntil(10_000) { viewModel.pendingMediaAuthorization.value != null }
@@ -464,25 +464,6 @@ class AdvancedVideoDeviceTest {
         assertEquals(0, AdvancedVideoThumbnails.cachedBytes())
     }
 
-    private fun clickNativeText(vararg texts: String): Boolean {
-        val deadline = SystemClock.uptimeMillis() + 10_000
-        while (SystemClock.uptimeMillis() < deadline) {
-            val root = instrumentation.uiAutomation.rootInActiveWindow
-            if (root != null) for (text in texts) {
-                val nodes = root.findAccessibilityNodeInfosByText(text)
-                for (node in nodes) {
-                    var target: android.view.accessibility.AccessibilityNodeInfo? = node
-                    while (target != null && !target.isClickable) target = target.parent
-                    if (target?.isEnabled == true && target.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)) {
-                        SystemClock.sleep(250)
-                        return true
-                    }
-                }
-            }
-            SystemClock.sleep(100)
-        }
-        return false
-    }
 
     @Test fun recursiveMediaStoreScopesEscapeWildcardsAndAvoidDuplicateRows(): Unit = runBlocking {
         val parent = "Movies/kanleme-advanced/Scope%_/"
