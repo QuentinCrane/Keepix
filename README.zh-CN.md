@@ -41,16 +41,16 @@
 
 ### 功能范围
 
-- 照片整理，支持保留、收藏、删除、撤回和按时间筛选。
+- 照片整理支持保留、收藏、删除和撤回，可按年份、月份或自定义日期范围筛选。
 - 视频整理，支持分阶段复查、暂存保留和退出时统一提交。
-- “我的 → 高级功能 → 视频筛选”：扫描全部已授权视频或多选文件夹，组合分辨率、大小、时长、格式、画面方向、添加时间和名称条件；展示封面和标题，支持轻量播放、其他应用打开、移入回收站与移动到文件夹。照片高级功能尚未开放。
+- “我的 → 高级功能”提供照片筛选、视频筛选和文件夹随机播放。照片和视频可按文件夹、名称和媒体信息筛选。
 - 相似照片检测，带有指纹缓存和后台进度。
 - 照片与视频分别管理的收藏和回收站。
 - 本机保存的设置中心，用于布局、行为、反馈和维护。
 
 ### 多语言支持
 
-高级视频功能的范围与使用说明见 [视频筛选](docs/advanced_video.md)，播放器来源、修改说明和许可证见 [第三方声明](docs/third_party_notices.md)。应用内也可从“高级功能 → 开源声明”读取归属声明与 Apache 2.0 许可证全文。
+媒体扫描和播放流程见[高级功能说明](docs/advanced_video.md)，播放器来源、修改说明和许可证见[第三方声明](docs/third_party_notices.md)。应用内也可从“高级功能 → 开源声明”读取归属声明与 Apache 2.0 许可证全文。
 
 - 支持简体中文、台湾繁体中文和英文，使用 Android 标准资源体系适配系统语言和应用语言设置。
 - 应用名随语言变化：简体中文为 `看了么`，繁体中文为 `看了麼`，英文为 `Keepix`。
@@ -74,7 +74,7 @@
 </p>
 
 <p align="center">
-  <em>首页 — 每日整理统计、照片与视频入口、相似照片检测</em>
+  <em>照片首页与“照片、视频、我的”浮动导航</em>
 </p>
 
 <br>
@@ -92,9 +92,9 @@
 <br>
 
 <p align="center">
-  <img src="./docs/screenshots/favorites.jpg" width="240" alt="收藏">
+  <img src="./docs/screenshots/favorites.png" width="240" alt="收藏">
   &nbsp;&nbsp;
-  <img src="./docs/screenshots/trash.jpg" width="240" alt="回收站">
+  <img src="./docs/screenshots/trash.png" width="240" alt="回收站">
 </p>
 
 <p align="center">
@@ -104,9 +104,9 @@
 <br>
 
 <p align="center">
-  <img src="./docs/screenshots/similar-photos.jpg" width="240" alt="相似照片检测">
+  <img src="./docs/screenshots/similar-photos.png" width="240" alt="相似照片检测">
   &nbsp;&nbsp;
-  <img src="./docs/screenshots/today-history.jpg" width="240" alt="当年今日">
+  <img src="./docs/screenshots/today-history.png" width="240" alt="当年今日">
 </p>
 
 <p align="center">
@@ -116,7 +116,7 @@
 <br>
 
 <p align="center">
-  <img src="./docs/screenshots/settings.jpg" width="240" alt="设置">
+  <img src="./docs/screenshots/settings.png" width="240" alt="设置">
   &nbsp;&nbsp;
   <img src="./docs/screenshots/me.jpg" width="240" alt="我的 — 个人页与统计">
 </p>

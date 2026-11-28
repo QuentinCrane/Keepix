@@ -4,7 +4,7 @@
 
 ## 本地开发
 
-1. 安装 Android Studio、JDK 17 和 Android SDK Platform 35。
+1. 按[构建说明](docs/build.md)配置 JDK 和 Android SDK。
 2. 复制 `local.properties.example` 为 `local.properties`，配置本机 `sdk.dir`。
 3. 执行 Debug 构建：
 

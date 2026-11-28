@@ -13,18 +13,17 @@ This document is a quick handoff for the next maintainer or AI assistant. It onl
 
 ## Current Functional State
 
-- The home screen uses a modern white and light-blue style, with horizontal switching between photo cleanup and video cleanup, plus recent media entry points.
-- The home screen only keeps elements that provide information or action value.
-- Photo cleanup includes edge-action feedback, a compact progress pill, fullscreen year and month filters, an undo entry point, and a large viewer.
+- Photos, Videos, and Me are the primary destinations. Phones use a floating bottom bar and wide landscape windows use a navigation rail.
+- Photo cleanup supports year, month, and custom date ranges. The viewer opens from a photo card and returns to it with a transition based on the displayed image dimensions.
 - Video cleanup uses staged keep behavior: swiping down confirms keep for the current item and advances, swiping back returns to the previous item for review, and leaving the flow commits remaining staged items as kept.
 - The video tool strip is a draggable, single-piece control group with count, undo, sound, favorite, delete, and share actions.
 - Trash is split into photo and video views, with preview actions that match the current scenario.
-- Settings are organized around the entries that actually affect cleanup, display, media scope, haptics, appearance, or maintenance.
+- Settings use a primary menu and secondary pages. Me > Advanced tools includes photo and video explorers and folder shuffle playback.
 
 ## Maintenance Priorities
 
 1. Recheck Android 13+ `READ_MEDIA_IMAGES` and `READ_MEDIA_VIDEO` behavior, plus Android 14+ partial media access, on a real device.
-2. Keep folder moves ready for `MediaStore.createWriteRequest()` if the target device requires user confirmation for media the app did not create.
+2. Check both approval and cancellation of the MediaStore write request when moving media on target devices.
 3. Stress-test similar-photo detection on large libraries, especially fingerprint cache reuse, candidate bucket count, background progress, and memory usage.
 4. Verify photo and video edge actions, time filter animation, fullscreen and ratio switching, and predictive back on a real device.
 5. Before release, confirm that all public docs, release text, and screenshots still match the actual app behavior.
@@ -60,10 +59,4 @@ Common verification commands:
 .\gradlew.bat :app:assembleRelease --console=plain
 ```
 
-Current local release artifact paths:
-
-```text
-app/build/outputs/apk/release/app-release-unsigned.apk
-```
-
-The repository's default build is an unsigned Release candidate; a signed attachment is produced only when a local or CI release keystore is configured. Build artifacts must not be committed.
+See the [build guide](build.md) for output locations and signing, and the [2.3.4 validation record](../发布候选验证记录_2026-08-14.md) for the August 2026 signing and acceptance results.

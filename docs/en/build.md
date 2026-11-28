@@ -1,8 +1,8 @@
 # Keepix Build Guide
 
-Use Android Studio or the Gradle Wrapper from the project root.
+Use JDK 17 and Android SDK 37.1 with Android Studio or the Gradle Wrapper from the project root.
 
-The current app version is `2.3.5`, `versionCode` is `61`, `minSdk = 30`, and `compileSdk = 37.1`, and `targetSdk = 36`.
+The current app version is `2.3.5` with `versionCode = 61`, `minSdk = 30`, `compileSdk = 37.1`, and `targetSdk = 36`.
 
 ## Debug Build
 

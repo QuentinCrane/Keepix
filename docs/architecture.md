@@ -2,8 +2,8 @@
 
 ## 技术栈
 
-- Kotlin 2.2.21
-- Android Gradle Plugin 8.13.2
+- Kotlin 2.4.21
+- Android Gradle Plugin 9.5.3
 - Jetpack Compose + Material 3
 - Hilt
 - Room + Flow
@@ -30,7 +30,7 @@ app/
     navigation/     Compose Navigation
     screens/        页面
     theme/          Material 3 主题
-    viewmodel/      AppViewModel
+    viewmodel/      KanlemeViewModel
 ```
 
 ## 页面结构
@@ -61,7 +61,7 @@ app/
 - 实况 / 动态照片识别放在媒体层，通过 MediaStore 元数据、文件线索、轻量片段检测和同名伴随视频段建立本地引用；照片整理页对当前卡片懒加载，避免拖慢首次进入。
 - 相似图片检测在本机后台执行，复用 Room 指纹缓存和候选桶，结合 pHash、dHash、aHash、颜色特征降低大相册压力。
 - 成就系统只依赖本地整理记录、统计和进度数据，不引入账号、远程授权或云同步。
-- 手机底部主导航保留“照片 / 视频 / 我的”三个入口，三条主路由之间使用普通左右平移；主页视觉只保留承载信息或操作的组件，不保留纯装饰 Canvas 几何块。
+- 主导航提供“照片 / 视频 / 我的”三个入口。手机使用底部浮动栏，宽屏横向窗口使用侧栏。
 - 照片整理保持即时动作模型：保留、收藏、待删会立即写入状态并从队列移除，撤回通过操作历史恢复。
 - 视频整理采用会话暂存模型：下滑翻过的视频先进入待保留暂存，上滑可回看重判，退出整理时批量提交仍暂存的视频为保留。
 - 回收站拆分照片 / 视频入口，预览页根据来源场景显示不同操作。

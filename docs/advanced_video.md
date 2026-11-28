@@ -1,8 +1,12 @@
-# 高级视频功能
+# 高级媒体功能
 
-“我的”页面的“整理记录”下面新增“高级功能”。高级功能首页分别展示照片和视频板块，本次实现视频筛选，照片板块明确标注后续开放。开源声明入口位于同一页面。
+从“我的 → 高级功能”可进入照片筛选、视频筛选、文件夹随机播放和开源声明。
 
-## 扫描范围
+## 照片筛选
+
+照片筛选扫描全部已授权照片或所选文件夹，可组合名称、照片类型、分辨率、文件大小、格式、方向和日期条件。结果支持列表和网格浏览。预览支持双击、双指缩放和连续切换，可滚动的长图使用分块阅读。
+
+## 视频扫描范围
 
 - 全部模式读取 Android MediaStore 中本应用已获授权的视频，包含已整理的视频，不受整理卡组的数量窗口和处理状态限制。
 - 文件夹模式可以多选；目录列表显示完整相对路径、存储卷和视频数量。默认包含子文件夹，可关闭该选项以只扫描所选目录；不同存储卷的同名目录保持独立。支持从系统文件管理器选择扫描目录。
@@ -77,12 +81,6 @@ JVM 用例覆盖分辨率短边与档位边界、未知元数据、时长边界�
 50,000 条合成视频元数据按分辨率过滤并按名称排序，在模拟器上的 7 次测量中位数为 21–30 ms（不同测试轮次）；测试预热 3 次，结果数量完整。该数字是后台元数据筛选耗时，不是全盘 MediaStore 扫描耗时、视频解码性能或设备帧率保证。构建与检查的最终结果见交付说明。
 
 可重跑设备用例：`./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.futureape.kanleme.ui.screens.AdvancedVideoDeviceTest`。测试视频的来源与生成命令见 [合成样本说明](../app/src/androidTest/assets/advanced-video/README.md)。
-
-<p>
-  <img src="screenshots/advanced-hub.png" width="240" alt="高级功能入口">
-  <img src="screenshots/advanced-video.png" width="240" alt="文件夹扫描结果">
-  <img src="screenshots/advanced-video-filters.png" width="240" alt="视频筛选弹层">
-</p>
 
 目录移动测试使用真实系统文件管理器选择目标；写入批准/取消回调针对测试 App 自己创建的视频进行模拟，再验证真实 MediaStore 更新与原文件保留。实体设备上的第三方视频写入授权对话框尚未验收；当前移动仅支持同一存储卷。
 

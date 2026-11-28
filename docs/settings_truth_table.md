@@ -35,7 +35,7 @@
 | `immersiveBackground` | `true` | `immersive_background` / `setImmersiveBackground` | 照片整理页模糊背景图层 | ACTIVE | 开关背景图层，不改变卡片和手势 |
 | `photoCleanMode` | `NORMAL` | `photo_clean_mode` / `setPhotoCleanMode` | 照片整理页视觉/诊断/预取策略 | ACTIVE | 三种模式都有可观察结果且不改变动作语义 |
 | `homeMediaTab` | `photo` | `home_media_tab` / `setHomeMediaTab` | 首页照片/视频页签与时间轴 | ACTIVE | 切换后首页和时间轴一致 |
-| `photoDateMode` | `all` | `photo_date_mode` / `setPhotoDateMode` | 照片 `CleaningScope` | ACTIVE | 范围筛选和重启保持 |
+| `photoDateMode` | `all` | `photo_date_mode` / `setPhotoDateMode` | 照片 `CleaningScope` | ACTIVE | 自定义范围支持年份、月份或起止日期，设置里的默认范围在重启后保留 |
 | `photoMediaType` | `all` | `photo_media_type` / `setPhotoMediaType` | 照片类型筛选 | ACTIVE | 类型筛选不串视频 |
 | `photoSortOrder` | `random` | `photo_sort_order` / `setPhotoSortOrderWithSeed` | 照片 Deck 查询 | ACTIVE | 随机种子和最新排序可复现 |
 | `photoRandomSeed` | `1` | `photo_random_seed` / 随机排序写入 | 照片 Deck 随机顺序 | ACTIVE | 刷新/续接不无故换序 |
