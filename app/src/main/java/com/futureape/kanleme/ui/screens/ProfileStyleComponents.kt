@@ -2,18 +2,14 @@ package com.futureape.kanleme.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -89,12 +85,15 @@ internal fun ProfilePageHeader(
                 title,
                 style = MaterialTheme.typography.headlineLarge,
                 color = Color.White,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Black,
+                maxLines = 1,
             )
             Text(
                 subtitle,
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color.White.copy(alpha = 0.56f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         trailing?.invoke()
@@ -149,7 +148,7 @@ internal fun ProfileSegmentedControl(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .selectableGroup()
+            .height(48.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(Color.White.copy(alpha = 0.08f))
             .padding(4.dp),
@@ -160,15 +159,15 @@ internal fun ProfileSegmentedControl(
             Surface(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 48.dp)
+                    .fillMaxSize()
                     .clip(RoundedCornerShape(999.dp))
-                    .selectable(selected = selected, role = Role.Tab) { onSelected(value) },
+                    .clickable { onSelected(value) },
                 shape = RoundedCornerShape(999.dp),
-                color = animateColorAsState(if (selected) ProfileScreenAccent else Color.Transparent, label = "filter selection").value,
-                contentColor = if (selected) Color(0xFF101C31) else Color.White.copy(alpha = 0.78f),
+                color = if (selected) ProfileScreenAccent else Color.Transparent,
+                contentColor = if (selected) Color.White else Color.White.copy(alpha = 0.62f),
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Text(label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(4.dp), fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                    Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
         }

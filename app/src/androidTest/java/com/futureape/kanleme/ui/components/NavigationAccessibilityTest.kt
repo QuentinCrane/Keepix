@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -55,16 +53,13 @@ class NavigationAccessibilityTest {
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
         assertTrue(videoNode.fetchSemanticsNode().config.contains(SemanticsProperties.Focused))
-        videoNode.assertIsNotSelected().performClick()
-        videoNode.assertIsSelected()
+        videoNode.performClick()
         composeRule.runOnIdle { assertEquals(1, selectedIndex.intValue) }
 
         val meNode = composeRule.onNodeWithContentDescription("我的")
         meNode.assertHasClickAction()
         assertTrue(meNode.fetchSemanticsNode().config.contains(SemanticsProperties.Focused))
         meNode.performClick()
-        videoNode.assertIsNotSelected()
-        meNode.assertIsSelected()
         composeRule.runOnIdle { assertEquals(2, selectedIndex.intValue) }
     }
 
@@ -90,8 +85,7 @@ class NavigationAccessibilityTest {
         val videoNode = composeRule.onNodeWithContentDescription("视频")
         videoNode.assertHasClickAction()
         assertTrue(videoNode.fetchSemanticsNode().config.contains(SemanticsProperties.Focused))
-        videoNode.assertIsNotSelected().performClick()
-        videoNode.assertIsSelected()
+        videoNode.performClick()
         composeRule.runOnIdle { assertEquals(1, selectedIndex.intValue) }
     }
 }

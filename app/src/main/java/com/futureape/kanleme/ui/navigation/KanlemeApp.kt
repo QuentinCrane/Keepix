@@ -124,7 +124,6 @@ fun KanlemeApp(initialShortcutTarget: String?, shortcutNonce: Long = 0L, viewMod
     // 平板竖屏仍使用底部 Dock；只有横屏或超宽屏才切换到左侧 Rail。
     val useSideRail = screenWidthDp >= 840.dp && screenWidthDp > screenHeightDp && current in setOf(Destinations.HOME, Destinations.ME)
     val homeBottomPadding = if (useSideRail) 30.dp else 108.dp
-    val railInset = if (useSideRail) 96.dp else 0.dp
     val haptic = rememberHapticKit(settings)
     val openTodayInHistory = {
         if (todayInHistoryPhotos.isNotEmpty() || todayInHistoryVideos.isNotEmpty()) {
@@ -190,28 +189,28 @@ fun KanlemeApp(initialShortcutTarget: String?, shortcutNonce: Long = 0L, viewMod
                 enterTransition = {
                     val direction = primaryTabDirection(initialState.destination.route, targetState.destination.route)
                     if (direction == null) EnterTransition.None
-                    else fadeIn(tween(180)) + slideInHorizontally(tween(180)) { direction * it / 16 }
+                    else slideInHorizontally(animationSpec = tween(260)) { direction * it }
                 },
                 exitTransition = {
                     val direction = primaryTabDirection(initialState.destination.route, targetState.destination.route)
                     if (direction == null) ExitTransition.None
-                    else fadeOut(tween(140)) + slideOutHorizontally(tween(150)) { -direction * it / 16 }
+                    else slideOutHorizontally(animationSpec = tween(260)) { -direction * it }
                 },
                 popEnterTransition = {
                     val direction = primaryTabDirection(initialState.destination.route, targetState.destination.route)
                     if (direction == null) EnterTransition.None
-                    else fadeIn(tween(180)) + slideInHorizontally(tween(180)) { direction * it / 16 }
+                    else slideInHorizontally(animationSpec = tween(260)) { direction * it }
                 },
                 popExitTransition = {
                     val direction = primaryTabDirection(initialState.destination.route, targetState.destination.route)
                     if (direction == null) ExitTransition.None
-                    else fadeOut(tween(140)) + slideOutHorizontally(tween(150)) { -direction * it / 16 }
+                    else slideOutHorizontally(animationSpec = tween(260)) { -direction * it }
                 },
             ) {
                 morphComposable(Destinations.HOME, morphEnabled = false) {
                     CleanHomeScreen(
                         viewModel = viewModel,
-                        contentPadding = PaddingValues(start = railInset, bottom = homeBottomPadding),
+                        contentPadding = PaddingValues(bottom = homeBottomPadding),
                         isActive = current == Destinations.HOME,
                         onPhoto = {
                             viewModel.startPhotoCleaningSession()
@@ -274,7 +273,7 @@ fun KanlemeApp(initialShortcutTarget: String?, shortcutNonce: Long = 0L, viewMod
                 morphComposable(Destinations.ME, morphEnabled = false) {
                     MeScreen(
                         viewModel = viewModel,
-                        contentPadding = PaddingValues(start = railInset, bottom = homeBottomPadding),
+                        contentPadding = PaddingValues(bottom = homeBottomPadding),
                         onFavorites = { navController.navigate(Destinations.FAVORITES) },
                         onTrash = { navController.navigate(Destinations.TRASH) },
                         onHistory = { navController.navigate(Destinations.PHOTO_HISTORY) },
