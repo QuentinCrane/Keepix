@@ -173,7 +173,7 @@ app/build/outputs/apk/debug/app-debug.apk
 
 - `minSdk = 30`
 - `targetSdk = 36`
-- `compileSdk = 37`
+- `compileSdk = 37.1`
 - JDK 17
 
 技术栈：

@@ -172,7 +172,7 @@ Version requirements:
 
 - `minSdk = 30`
 - `targetSdk = 36`
-- `compileSdk = 37`
+- `compileSdk = 37.1`
 - JDK 17
 
 Stack:
