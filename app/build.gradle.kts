@@ -38,8 +38,8 @@ android {
         applicationId = "com.futureape.kanleme"
         minSdk = 30
         targetSdk = 36
-        versionCode = 62
-        versionName = "2.3.6"
+        versionCode = 63
+        versionName = "2.3.7"
 
         vectorDrawables.useSupportLibrary = true
         testInstrumentationRunner = "com.futureape.kanleme.HiltTestRunner"

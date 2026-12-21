@@ -90,9 +90,11 @@ fun MeScreen(
     ) {
         AdaptiveCenter(maxWidth = 1176.dp) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                val split = maxWidth >= 800.dp
+                val split = maxWidth >= 940.dp
+                val tablet = maxWidth >= 600.dp
                 val usage: @Composable () -> Unit = {
                     UsageHeroCard(
+                        wide = split,
                         dashboard = dashboard,
                         onRefresh = { viewModel.refreshLibrary() },
                     )
@@ -126,35 +128,44 @@ fun MeScreen(
                     }
                 }
                 val destinations: @Composable () -> Unit = {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        ProfileRow(
+                    val links = listOf(
+                        ProfileLink(
                             icon = Icons.Rounded.FavoriteBorder,
                             title = stringResource(R.string.me_favorites),
                             subtitle = stringResource(R.string.me_item_count, dashboard.favoriteCount),
                             accent = Color(0xFFFF6F7F),
                             onClick = onFavorites,
-                        )
-                        ProfileRow(
+                        ),
+                        ProfileLink(
                             icon = Icons.Rounded.Delete,
                             title = stringResource(R.string.me_trash),
                             subtitle = stringResource(R.string.me_pending_item_count, dashboard.trashCount),
                             accent = Color(0xFFE46A62),
                             onClick = onTrash,
-                        )
-                        ProfileRow(
+                        ),
+                        ProfileLink(
                             icon = Icons.Rounded.History,
                             title = stringResource(R.string.me_history),
                             subtitle = stringResource(R.string.me_recent_photo_history),
                             accent = Color(0xFF86A7FF),
                             onClick = onHistory,
-                        )
-                        ProfileRow(
+                        ),
+                        ProfileLink(
                             icon = Icons.Rounded.Tune,
                             title = stringResource(R.string.advanced_title),
                             subtitle = stringResource(R.string.advanced_subtitle),
                             accent = Color(0xFF86A7FF),
                             onClick = onAdvanced,
-                        )
+                        ),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (tablet) {
+                            links.chunked(2).forEach { pair ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    pair.forEach { link -> TabletProfileLink(link, Modifier.weight(1f)) }
+                                }
+                            }
+                        } else links.forEach { ProfileRow(it.icon, it.title, it.subtitle, it.accent, it.onClick) }
                     }
                 }
                 LazyColumn(
@@ -186,18 +197,17 @@ fun MeScreen(
                             )
                         }
                     }
+                    item { usage() }
                     if (split) {
                         item {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                                 Column(Modifier.weight(1.2f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                    usage()
                                     stats()
                                 }
                                 Box(Modifier.weight(1f)) { destinations() }
                             }
                         }
                     } else {
-                        item { usage() }
                         item { stats() }
                         item { destinations() }
                     }
@@ -212,6 +222,7 @@ fun MeScreen(
 
 @Composable
 private fun UsageHeroCard(
+    wide: Boolean,
     dashboard: DashboardStats,
     onRefresh: () -> Unit,
 ) {
@@ -229,27 +240,40 @@ private fun UsageHeroCard(
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
     ) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(stringResource(R.string.me_usage_stats), style = MaterialTheme.typography.titleLarge, color = Color.White, fontWeight = FontWeight.Black)
-                    Text(
-                        formatSize(freed),
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = Color.White,
-                        fontWeight = FontWeight.Black,
+            val total: @Composable () -> Unit = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(stringResource(R.string.me_usage_stats), style = MaterialTheme.typography.titleLarge, color = Color.White, fontWeight = FontWeight.Black)
+                        Text(
+                            formatSize(freed),
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = Color.White,
+                            fontWeight = FontWeight.Black,
+                        )
+                        Text(stringResource(if (historicalFreed > 0L) R.string.me_historical_freed else R.string.me_estimated_freed), style = MaterialTheme.typography.bodyLarge, color = Color.White.copy(alpha = 0.58f), fontWeight = FontWeight.Bold)
+                    }
+                    RoundIconSurface(
+                        icon = Icons.Rounded.Refresh,
+                        contentDescription = stringResource(R.string.a11y_refresh),
+                        onClick = onRefresh,
                     )
-                    Text(stringResource(if (historicalFreed > 0L) R.string.me_historical_freed else R.string.me_estimated_freed), style = MaterialTheme.typography.bodyLarge, color = Color.White.copy(alpha = 0.58f), fontWeight = FontWeight.Bold)
                 }
-                RoundIconSurface(
-                    icon = Icons.Rounded.Refresh,
-                    contentDescription = stringResource(R.string.a11y_refresh),
-                    onClick = onRefresh,
-                )
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                HeroMetric(stringResource(R.string.me_browsed), dashboard.processedCount.toString(), Modifier.weight(1f))
-                HeroMetric(stringResource(R.string.me_pending), dashboard.pendingDeleteCount.toString(), Modifier.weight(1f))
-                HeroMetric(stringResource(R.string.me_trash), dashboard.trashCount.toString(), Modifier.weight(1f))
+            val metrics: @Composable () -> Unit = {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    HeroMetric(stringResource(R.string.me_browsed), dashboard.processedCount.toString(), Modifier.weight(1f))
+                    HeroMetric(stringResource(R.string.me_pending), dashboard.pendingDeleteCount.toString(), Modifier.weight(1f))
+                    HeroMetric(stringResource(R.string.me_trash), dashboard.trashCount.toString(), Modifier.weight(1f))
+                }
+            }
+            if (wide) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                    Box(Modifier.weight(1f)) { total() }
+                    Box(Modifier.weight(1.5f)) { metrics() }
+                }
+            } else {
+                total()
+                metrics()
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -395,6 +419,36 @@ private fun RoundIconSurface(icon: ImageVector, contentDescription: String, onCl
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = contentDescription, modifier = Modifier.size(24.dp))
+        }
+    }
+}
+
+
+private data class ProfileLink(
+    val icon: ImageVector,
+    val title: String,
+    val subtitle: String,
+    val accent: Color,
+    val onClick: () -> Unit,
+)
+
+@Composable
+private fun TabletProfileLink(link: ProfileLink, modifier: Modifier) {
+    Surface(
+        onClick = link.onClick,
+        modifier = modifier.morphAnchor("profile:" + link.title, 24.dp, color = ProfileScreenSurface,
+            icon = link.icon, tint = link.accent),
+        shape = RoundedCornerShape(24.dp),
+        color = ProfileScreenSurface,
+        contentColor = Color.White,
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.09f)),
+    ) {
+        Column(Modifier.padding(horizontal = 18.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(link.icon, null, Modifier.size(26.dp), tint = link.accent)
+            Text(link.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(link.subtitle, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.64f),
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

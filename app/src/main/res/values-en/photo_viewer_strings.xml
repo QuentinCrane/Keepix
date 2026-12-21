@@ -1,5 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="photo_exclude_folder">Exclude this folder</string>
+    <string name="photo_exclude_confirm">Exclude folder</string>
+    <string name="photo_exclude_body">Photo and video cleanup will skip this folder and its subfolders. Your files stay in place. You can restore the folder in Settings → Excluded folders.</string>
+    <string name="photo_exclude_done">Folder excluded</string>
+    <string name="photo_access_denied">Permission to read this photo is missing</string>
+    <string name="photo_source_missing">The original file is missing or unavailable</string>
+    <string name="photo_unsupported">Cannot decode this photo. The file may be damaged or unsupported.</string>
+    <string name="photo_thumbnail_only">Original unavailable · Showing thumbnail</string>
+    <string name="photo_tap_details">Tap for details</string>
+    <string name="photo_unknown_path">Folder path unavailable</string>
+    <string name="photo_exclude_error">Could not save the exclusion. Try again.</string>
     <string name="viewer_photo_details">Photo details</string>
     <string name="viewer_date_taken">Date taken</string>
     <string name="viewer_photo_favorited">Photo favorited</string>

@@ -43,6 +43,7 @@ import com.futureape.kanleme.ui.components.FloatingGlassNav
 import com.futureape.kanleme.ui.components.FloatingGlassRail
 import com.futureape.kanleme.ui.components.PrimaryRailSpace
 import com.futureape.kanleme.ui.components.windowUsesNavigationRail
+import com.futureape.kanleme.ui.components.windowUsesTabletLayout
 import com.futureape.kanleme.ui.components.LocalMorphAnimationsEnabled
 import com.futureape.kanleme.ui.components.LocalMorphRegistry
 import com.futureape.kanleme.ui.navigation.PrimaryDockBottomPadding
@@ -167,10 +168,11 @@ internal fun VideoOrganizerDisplayPreview(
     }
     var progress by remember { mutableFloatStateOf(0.35f) }
     val rail = windowUsesNavigationRail()
+    val tablet = windowUsesTabletLayout()
     OrganizerPreviewViewport { safePadding ->
         Box(Modifier.fillMaxSize()) {
-            val contentPadding = if (rail) Modifier.padding(
-                start = PrimaryRailSpace,
+            val contentPadding = if (rail || tablet) Modifier.padding(
+                start = if (rail) PrimaryRailSpace else 0.dp,
                 bottom = safePadding.calculateBottomPadding(),
             ) else Modifier
             Box(Modifier.fillMaxSize().then(contentPadding)) {
@@ -238,6 +240,7 @@ internal fun VideoOrganizerDisplayPreview(
                 )
             } else {
                 FloatingGlassNav(
+                    tablet = tablet,
                     selectedIndex = 1,
                     items = primaryNavItems(),
                     onSelected = {},

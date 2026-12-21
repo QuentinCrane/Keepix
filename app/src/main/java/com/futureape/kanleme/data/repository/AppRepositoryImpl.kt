@@ -1,5 +1,6 @@
 package com.futureape.kanleme.data.repository
 
+import com.futureape.kanleme.data.settings.isExcludedFolder
 import android.net.Uri
 import androidx.room.withTransaction
 import com.futureape.kanleme.data.media.AdvancedVideoScanner
@@ -1887,32 +1888,6 @@ class AppRepositoryImpl @Inject constructor(
     )
 
     private fun operationSourceRef(operationId: Long): String = "operation:" + operationId
-
-    private fun isExcludedFolder(folderPath: String?, excludedRules: Set<String>): Boolean {
-        if (excludedRules.isEmpty()) return false
-        val normalizedPath = normalizeFolderPath(folderPath.orEmpty())
-        if (normalizedPath.isBlank()) return false
-        val folderName = normalizedPath.trim('/').substringAfterLast('/')
-        return excludedRules.any { rule ->
-            val normalizedRule = normalizeFolderPath(rule)
-            if (normalizedRule.isBlank()) {
-                false
-            } else {
-                val ruleBody = normalizedRule.trim('/')
-                val ruleName = ruleBody.substringAfterLast('/')
-                normalizedPath == normalizedRule ||
-                    normalizedPath.startsWith(normalizedRule) ||
-                    normalizedPath.endsWith("/" + ruleBody + "/") ||
-                    folderName.equals(ruleBody, ignoreCase = true) ||
-                    folderName.equals(ruleName, ignoreCase = true)
-            }
-        }
-    }
-
-    private fun normalizeFolderPath(path: String): String {
-        val cleaned = path.trim().replace('\\', '/').trim('/')
-        return if (cleaned.isBlank()) "" else cleaned + "/"
-    }
 
     private fun todayLocalDate(now: Long = System.currentTimeMillis()): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(java.util.Date(now))

@@ -47,11 +47,11 @@ Prefer Android platform capabilities over custom replacements:
 
 ## Current Release State
 
-The current version is `2.3.6` (`versionCode 62`).
+The current version is `2.3.7` (`versionCode 63`).
 
 - Advanced tools provide photo and video filters, random folder playback, and a local video player with manual orientation controls.
 
-- The navigation bar adapts to the window. Wide layouts place filters beside the photo deck and controls beside the photo under review. Narrow windows use a single column.
+- Tablets now center the deck above a floating dock and keep controls above and below the photo.
 - Photo cleanup uses edge-triggered action feedback, a compact progress pill, fullscreen year and month filters, and a fullscreen viewer.
 - Video cleanup uses staged keep behavior, a draggable tool strip, and fullscreen time filters with enter and exit animation.
 - Trash is split into separate photo and video views.

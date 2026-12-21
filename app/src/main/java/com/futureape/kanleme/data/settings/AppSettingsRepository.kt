@@ -151,7 +151,7 @@ class AppSettingsRepository @Inject constructor(
     suspend fun setVideoGuideShown(value: Boolean) = editBoolean(Keys.videoGuideShown, value)
     suspend fun setExcludedFolderPaths(value: Set<String>) = context.kanlemeSettingsDataStore.edit { it[Keys.excludedFolderPaths] = value }
     suspend fun toggleExcludedFolder(path: String) = context.kanlemeSettingsDataStore.edit { prefs ->
-        val normalized = normalizeFolderRule(path)
+        val normalized = if ('/' !in path && '\\' !in path) path.trim() else normalizeFolderRule(path)
         if (normalized.isNotBlank()) {
             val current = prefs[Keys.excludedFolderPaths] ?: emptySet()
             prefs[Keys.excludedFolderPaths] = if (normalized in current) current - normalized else current + normalized
@@ -159,7 +159,7 @@ class AppSettingsRepository @Inject constructor(
     }
 
     suspend fun addExcludedFolder(path: String) = context.kanlemeSettingsDataStore.edit { prefs ->
-        val normalized = normalizeFolderRule(path)
+        val normalized = if ('/' !in path && '\\' !in path) path.trim() else normalizeFolderRule(path)
         if (normalized.isNotBlank()) {
             val current = prefs[Keys.excludedFolderPaths] ?: emptySet()
             prefs[Keys.excludedFolderPaths] = current + normalized
@@ -182,11 +182,6 @@ class AppSettingsRepository @Inject constructor(
     suspend fun setVideoShowProgressBar(value: Boolean) = editBoolean(Keys.videoShowProgressBar, value)
     suspend fun setVideoShowShuffleButton(value: Boolean) = editBoolean(Keys.videoShowShuffleButton, value)
     suspend fun setVideoChromeVisible(value: Boolean) = editBoolean(Keys.videoChromeVisible, value)
-
-    private fun normalizeFolderRule(path: String): String {
-        val cleaned = path.trim().replace('\\', '/').trim('/')
-        return if (cleaned.isBlank()) "" else cleaned + "/"
-    }
 
     private fun sanitizeTab(value: String?): String = if (value == "video") "video" else "photo"
 

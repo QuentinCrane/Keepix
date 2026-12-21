@@ -1,5 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="photo_exclude_folder">封鎖所在資料夾</string>
+    <string name="photo_exclude_confirm">確認封鎖</string>
+    <string name="photo_exclude_body">整理時將跳過這個資料夾和子目錄中的照片與影片。原始檔案會保留，可在「設定 → 排除資料夾」中復原。</string>
+    <string name="photo_exclude_done">已封鎖此資料夾</string>
+    <string name="photo_access_denied">沒有讀取這張照片的權限</string>
+    <string name="photo_source_missing">找不到原始檔案或檔案暫時無法使用</string>
+    <string name="photo_unsupported">無法解碼原圖，檔案可能損壞或格式不受支援</string>
+    <string name="photo_thumbnail_only">無法讀取原圖，目前顯示縮圖</string>
+    <string name="photo_tap_details">點按查看詳細資料</string>
+    <string name="photo_unknown_path">未提供資料夾路徑</string>
+    <string name="photo_exclude_error">無法儲存封鎖設定，請重試</string>
     <string name="viewer_photo_details">照片詳細資料</string>
     <string name="viewer_date_taken">拍攝時間</string>
     <string name="viewer_photo_favorited">已收藏</string>

@@ -126,6 +126,7 @@ fun FloatingGlassNav(
     onSelected: (Int) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    tablet: Boolean = false,
 ) {
     val itemBounds = remember(items.size) { mutableStateMapOf<Int, Rect>() }
     Surface(
@@ -146,6 +147,7 @@ fun FloatingGlassNav(
         ) {
             items.forEachIndexed { index, item ->
                 NavBubble(
+                    tablet = tablet,
                     selected = index == selectedIndex,
                     label = item.first,
                     icon = item.second,
@@ -277,11 +279,12 @@ private fun RailBubble(
 
 @Composable
 private fun NavBubble(
+    tablet: Boolean,
     selected: Boolean, label: String, icon: ImageVector, enabled: Boolean, onClick: () -> Unit, modifier: Modifier,
 ) {
     val animationsEnabled = LocalMorphAnimationsEnabled.current
     val width by animateDpAsState(
-        targetValue = if (selected) 118.dp else 58.dp,
+        targetValue = if (tablet) 126.dp else if (selected) 118.dp else 58.dp,
         animationSpec = if (animationsEnabled) spring(dampingRatio = 0.9f, stiffness = 550f) else snap(),
         label = "nav_width",
     )
@@ -293,7 +296,7 @@ private fun NavBubble(
     val visibilityMillis = if (animationsEnabled) MorphMotion.PeerMillis else 0
     Surface(
         modifier = modifier
-            .height(50.dp)
+            .height(if (tablet) 54.dp else 50.dp)
             .width(width)
             .clip(RoundedCornerShape(999.dp))
             .selectable(
@@ -315,7 +318,7 @@ private fun NavBubble(
         ) {
             Icon(icon, contentDescription = label, modifier = Modifier.size(if (selected) 23.dp else 22.dp))
             AnimatedVisibility(
-                visible = selected,
+                visible = tablet || selected,
                 enter = fadeIn(tween(visibilityMillis)) + expandHorizontally(tween(visibilityMillis), expandFrom = Alignment.Start),
                 exit = fadeOut(tween(visibilityMillis)) + shrinkHorizontally(tween(visibilityMillis), shrinkTowards = Alignment.Start),
             ) {

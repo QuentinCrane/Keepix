@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
@@ -80,6 +81,7 @@ internal fun PhotoViewerHeader(
     actionsEnabled: Boolean,
     onBack: () -> Unit,
     onMove: () -> Unit,
+    onExclude: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -128,6 +130,15 @@ internal fun PhotoViewerHeader(
                     onClick = {
                         menuOpen = false
                         onMove()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.photo_exclude_folder)) },
+                    leadingIcon = { Icon(Icons.Rounded.Block, contentDescription = null) },
+                    enabled = actionsEnabled && photo.exclusionPath.isNotEmpty(),
+                    onClick = {
+                        menuOpen = false
+                        onExclude()
                     },
                 )
                 DropdownMenuItem(

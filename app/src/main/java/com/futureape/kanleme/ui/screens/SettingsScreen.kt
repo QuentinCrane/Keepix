@@ -72,6 +72,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MusicNote
@@ -121,6 +122,7 @@ import com.futureape.kanleme.BuildConfig
 import com.futureape.kanleme.data.settings.AppSettings
 import com.futureape.kanleme.data.settings.DeleteMode
 import com.futureape.kanleme.data.settings.FolderDisplayMode
+import com.futureape.kanleme.data.settings.isExcludedFolder
 import com.futureape.kanleme.data.settings.GestureDirection
 import com.futureape.kanleme.data.settings.HapticLevel
 import com.futureape.kanleme.data.settings.PhotoCleanMode
@@ -213,8 +215,8 @@ fun SettingsScreen(
             maxWidth = 1240.dp,
         ) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                val split = maxWidth >= 840.dp
-                val menuWidth = (maxWidth * 0.37f).coerceIn(324.dp, 430.dp)
+                val split = maxWidth >= 780.dp
+                val menuWidth = (maxWidth * 0.31f).coerceIn(282.dp, 356.dp)
                 PredictiveBackHandler(
                     enabled = !split && page != SettingsPage.HOME && activeSheet == null && !showPhotoDatePicker,
                 ) { backEvents ->
@@ -240,7 +242,10 @@ fun SettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         item {
-                            SettingsHeader(
+                            if (split && section != SettingsPage.HOME) {
+                                Text(stringResource(section.titleRes), style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 12.dp))
+                            } else SettingsHeader(
                                 title = stringResource(section.titleRes),
                                 subtitle = stringResource(
                                     if (section == SettingsPage.HOME) R.string.settings_primary_menu else R.string.settings_secondary_menu,
@@ -365,23 +370,32 @@ private fun SettingsPageContent(
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         when (page) {
             SettingsPage.HOME -> {
-                SettingsGroup(listOf<@Composable () -> Unit>(
-                    { SettingsRow(Icons.Rounded.Layers, stringResource(R.string.settings_organize), stringResource(R.string.settings_organize_summary), color = Color(0xFF86A7FF), showIcon = false, selected = selectedPage == SettingsPage.ORGANIZE, onClick = { goTo(SettingsPage.ORGANIZE) }) },
-                    { SettingsRow(Icons.Rounded.Visibility, stringResource(R.string.settings_cleaning_display), cleaningDisplaySummary(settings), color = Color(0xFF86A7FF), showIcon = false, selected = selectedPage == SettingsPage.CLEANING_DISPLAY, onClick = { goTo(SettingsPage.CLEANING_DISPLAY) }) },
-                    { SettingsRow(Icons.Rounded.TouchApp, stringResource(R.string.settings_experience), stringResource(R.string.settings_sound_summary, stringResource(settings.swipeSensitivity.labelRes), stringResource(settings.gestureDirection.labelRes), stringResource(if (settings.swipeSound) R.string.settings_sound_on else R.string.settings_sound_off)), color = Color(0xFFD44C84), showIcon = false, selected = selectedPage == SettingsPage.EXPERIENCE, onClick = { goTo(SettingsPage.EXPERIENCE) }) },
+                if (selectedPage != null) {
+                    TabletSettingsSections(selectedPage, goTo)
+                    SettingsGroup(listOf<@Composable () -> Unit>(
                     { SettingsSwitchRow(Icons.Rounded.Vibration, stringResource(R.string.settings_haptic_feedback), stringResource(settings.hapticLevel.labelRes), checked = settings.hapticLevel != HapticLevel.OFF, onCheckedChange = { onTick(); viewModel.setHapticLevel(if (it) HapticLevel.MEDIUM else HapticLevel.OFF) }, color = Color(0xFF86A7FF), showIcon = false) },
                     { SettingsSwitchRow(Icons.Rounded.Visibility, stringResource(R.string.settings_photo_lighting), if (settings.photoShowGestureHint) stringResource(R.string.settings_photo_lighting_on) else stringResource(R.string.settings_closed), checked = settings.photoShowGestureHint, onCheckedChange = { onTick(); viewModel.setPhotoShowGestureHint(it) }, color = Color(0xFF86A7FF), showIcon = false) },
                     { SettingsSwitchRow(Icons.Rounded.Movie, stringResource(R.string.settings_video_progress), if (settings.videoShowProgressBar) stringResource(R.string.settings_progress_thin) else stringResource(R.string.settings_hidden), checked = settings.videoShowProgressBar, onCheckedChange = { onTick(); viewModel.setVideoShowProgressBar(it) }, color = Color(0xFFB884FF), showIcon = false) },
-                    { SettingsRow(Icons.Rounded.Block, stringResource(R.string.settings_excluded_folders), if (settings.excludedFolderPaths.isEmpty()) stringResource(R.string.settings_excluded_manage) else stringResource(R.string.settings_excluded_count, settings.excludedFolderPaths.size), color = Color(0xFFE46A62), showIcon = false, selected = selectedPage == SettingsPage.EXCLUDED_FOLDERS, onClick = { goTo(SettingsPage.EXCLUDED_FOLDERS) }) },
-                    { SettingsRow(Icons.Rounded.CleaningServices, stringResource(R.string.settings_data_updates), stringResource(R.string.settings_data_updates_summary), color = Color(0xFF6D9E65), showIcon = false, selected = selectedPage == SettingsPage.DATA, onClick = { goTo(SettingsPage.DATA) }) },
-                ))
-                SectionTitle(stringResource(R.string.settings_service_support))
-                SettingsGroup(listOf<@Composable () -> Unit>(
-                    { SettingsRow(Icons.AutoMirrored.Rounded.Help, stringResource(R.string.settings_faq), "", color = Color(0xFF8FA0FF), showIcon = false, selected = selectedPage == SettingsPage.HELP, onClick = { goTo(SettingsPage.HELP) }) },
-                    { SettingsRow(Icons.Rounded.Info, stringResource(R.string.settings_privacy), "", color = Color(0xFF8FA0FF), showIcon = false, selected = selectedPage == SettingsPage.PRIVACY, onClick = { goTo(SettingsPage.PRIVACY) }) },
-                    { SettingsRow(Icons.Rounded.Info, stringResource(R.string.settings_changelog), BuildConfig.VERSION_NAME, color = Color(0xFF8FA0FF), showIcon = false, selected = selectedPage == SettingsPage.CHANGELOG, onClick = { goTo(SettingsPage.CHANGELOG) }) },
-                    { SettingsRow(Icons.Rounded.Tune, stringResource(R.string.settings_advanced), stringResource(R.string.settings_advanced_summary), color = Color(0xFF8FA0FF), showIcon = false, selected = selectedPage == SettingsPage.DIAGNOSIS, onClick = { goTo(SettingsPage.DIAGNOSIS) }) },
-                ))
+                    ))
+                } else {
+                    SettingsGroup(listOf<@Composable () -> Unit>(
+                        { SettingsRow(Icons.Rounded.Layers, stringResource(R.string.settings_organize), stringResource(R.string.settings_organize_summary), color = Color(0xFF86A7FF), showIcon = false, onClick = { goTo(SettingsPage.ORGANIZE) }) },
+                        { SettingsRow(Icons.Rounded.Visibility, stringResource(R.string.settings_cleaning_display), cleaningDisplaySummary(settings), color = Color(0xFF86A7FF), showIcon = false, onClick = { goTo(SettingsPage.CLEANING_DISPLAY) }) },
+                        { SettingsRow(Icons.Rounded.TouchApp, stringResource(R.string.settings_experience), stringResource(R.string.settings_sound_summary, stringResource(settings.swipeSensitivity.labelRes), stringResource(settings.gestureDirection.labelRes), stringResource(if (settings.swipeSound) R.string.settings_sound_on else R.string.settings_sound_off)), color = Color(0xFFD44C84), showIcon = false, onClick = { goTo(SettingsPage.EXPERIENCE) }) },
+                        { SettingsSwitchRow(Icons.Rounded.Vibration, stringResource(R.string.settings_haptic_feedback), stringResource(settings.hapticLevel.labelRes), checked = settings.hapticLevel != HapticLevel.OFF, onCheckedChange = { onTick(); viewModel.setHapticLevel(if (it) HapticLevel.MEDIUM else HapticLevel.OFF) }, color = Color(0xFF86A7FF), showIcon = false) },
+                        { SettingsSwitchRow(Icons.Rounded.Visibility, stringResource(R.string.settings_photo_lighting), if (settings.photoShowGestureHint) stringResource(R.string.settings_photo_lighting_on) else stringResource(R.string.settings_closed), checked = settings.photoShowGestureHint, onCheckedChange = { onTick(); viewModel.setPhotoShowGestureHint(it) }, color = Color(0xFF86A7FF), showIcon = false) },
+                        { SettingsSwitchRow(Icons.Rounded.Movie, stringResource(R.string.settings_video_progress), if (settings.videoShowProgressBar) stringResource(R.string.settings_progress_thin) else stringResource(R.string.settings_hidden), checked = settings.videoShowProgressBar, onCheckedChange = { onTick(); viewModel.setVideoShowProgressBar(it) }, color = Color(0xFFB884FF), showIcon = false) },
+                        { SettingsRow(Icons.Rounded.Block, stringResource(R.string.settings_excluded_folders), if (settings.excludedFolderPaths.isEmpty()) stringResource(R.string.settings_excluded_manage) else stringResource(R.string.settings_excluded_count, settings.excludedFolderPaths.size), color = Color(0xFFE46A62), showIcon = false, onClick = { goTo(SettingsPage.EXCLUDED_FOLDERS) }) },
+                        { SettingsRow(Icons.Rounded.CleaningServices, stringResource(R.string.settings_data_updates), stringResource(R.string.settings_data_updates_summary), color = Color(0xFF6D9E65), showIcon = false, onClick = { goTo(SettingsPage.DATA) }) },
+                    ))
+                    SectionTitle(stringResource(R.string.settings_service_support))
+                    SettingsGroup(listOf<@Composable () -> Unit>(
+                        { SettingsRow(Icons.AutoMirrored.Rounded.Help, stringResource(R.string.settings_faq), "", color = Color(0xFF8FA0FF), showIcon = false, onClick = { goTo(SettingsPage.HELP) }) },
+                        { SettingsRow(Icons.Rounded.Info, stringResource(R.string.settings_privacy), "", color = Color(0xFF8FA0FF), showIcon = false, onClick = { goTo(SettingsPage.PRIVACY) }) },
+                        { SettingsRow(Icons.Rounded.Info, stringResource(R.string.settings_changelog), BuildConfig.VERSION_NAME, color = Color(0xFF8FA0FF), showIcon = false, onClick = { goTo(SettingsPage.CHANGELOG) }) },
+                        { SettingsRow(Icons.Rounded.Tune, stringResource(R.string.settings_advanced), stringResource(R.string.settings_advanced_summary), color = Color(0xFF8FA0FF), showIcon = false, onClick = { goTo(SettingsPage.DIAGNOSIS) }) },
+                    ))
+                }
             }
 
             SettingsPage.CLEANING_DISPLAY -> {
@@ -445,7 +459,7 @@ private fun SettingsPageContent(
             }
 
             SettingsPage.EXCLUDED_FOLDERS -> {
-                SectionTitle(stringResource(R.string.settings_page_excluded_folders))
+                if (selectedPage == null) SectionTitle(stringResource(R.string.settings_page_excluded_folders))
                 val rows = mutableListOf<@Composable () -> Unit>()
                 rows.add {
                     NativeFolderExcludeButton(
@@ -490,7 +504,7 @@ private fun SettingsPageContent(
                         )
                     }
                 }
-                val availableFolders = allFolders.filterNot { folderRuleMatchesForUi(it, settings.excludedFolderPaths) }
+                val availableFolders = allFolders.filterNot { isExcludedFolder(it, settings.excludedFolderPaths) }
                 if (availableFolders.isNotEmpty()) {
                     val visibleFolders = if (showAllFolderRules) availableFolders.take(120) else availableFolders.take(10)
                     rows.add {
@@ -1994,6 +2008,43 @@ private fun ThemeModeDots(selectedIndex: Int) {
                         RoundedCornerShape(999.dp),
                     )
             )
+        }
+    }
+}
+
+
+@Composable
+private fun TabletSettingsSections(current: SettingsPage, goTo: (SettingsPage) -> Unit) {
+    val sections = listOf(
+        SettingsPage.ORGANIZE to Icons.Rounded.Layers,
+        SettingsPage.CLEANING_DISPLAY to Icons.Rounded.Visibility,
+        SettingsPage.EXPERIENCE to Icons.Rounded.TouchApp,
+        SettingsPage.EXCLUDED_FOLDERS to Icons.Rounded.Block,
+        SettingsPage.DATA to Icons.Rounded.CleaningServices,
+        SettingsPage.HELP to Icons.AutoMirrored.Rounded.Help,
+        SettingsPage.PRIVACY to Icons.Rounded.Info,
+        SettingsPage.CHANGELOG to Icons.Rounded.History,
+        SettingsPage.DIAGNOSIS to Icons.Rounded.Tune,
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        sections.forEach { (page, icon) ->
+            if (page == SettingsPage.HELP) SectionTitle(stringResource(R.string.settings_service_support))
+            val active = current == page
+            Surface(
+                modifier = Modifier.semantics { selected = active },
+                onClick = { goTo(page) },
+                shape = RoundedCornerShape(18.dp),
+                color = if (active) Color(0xFF86A7FF).copy(alpha = 0.16f) else Color.Transparent,
+                contentColor = if (active) Color(0xFFAFC5FF) else MaterialTheme.colorScheme.onSurface,
+            ) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Icon(icon, null, Modifier.size(21.dp))
+                    Text(stringResource(page.titleRes), style = MaterialTheme.typography.titleMedium,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                }
+            }
         }
     }
 }

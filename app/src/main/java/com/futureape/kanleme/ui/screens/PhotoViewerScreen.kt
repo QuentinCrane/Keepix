@@ -164,6 +164,10 @@ fun PhotoViewerScreen(
         initialPhotoId = initialPhotoId,
         onBack = onBack,
         onFavorite = { viewModel.onPhotoAction(it, SwipeAction.Favorite) },
+        onExcludeFolder = { path ->
+            viewModel.addExcludedFolder(path)
+            if (source == Destinations.PHOTO) onBack()
+        },
         onShare = { shareMedia(context, photoContentUri(it), it.mimeType.ifBlank { "image/*" }, it.displayName) },
         onMove = {
             movingPhoto = it
@@ -230,6 +234,7 @@ internal fun PhotoViewerContent(
     onMove: (PhotoEntity) -> Unit,
     onDelete: (PhotoEntity) -> Unit,
     onGallery: (PhotoEntity) -> Unit,
+    onExcludeFolder: (String) -> Unit = {},
 ) {
     val startIndex = remember(initialPhotoId, photos) { photos.indexOfFirst { it.id == initialPhotoId }.coerceAtLeast(0) }
     val pager = rememberPagerState(initialPage = startIndex) { photos.size }
@@ -245,6 +250,7 @@ internal fun PhotoViewerContent(
 
     var chromeVisible by rememberSaveable(initialPhotoId) { mutableStateOf(true) }
     var detailsPhoto by remember { mutableStateOf<PhotoEntity?>(null) }
+    var excludePhoto by remember { mutableStateOf<PhotoEntity?>(null) }
     var zoomedPhotoId by remember { mutableStateOf<Long?>(null) }
     var headerHeight by remember { mutableIntStateOf(0) }
     var toolbarHeight by remember { mutableIntStateOf(0) }
@@ -280,6 +286,7 @@ internal fun PhotoViewerContent(
                 headerInset = headerInset,
                 toolbarInset = toolbarInset,
                 onPhotoTap = { chromeVisible = !chromeVisible },
+                onExclude = { if (actionsEnabled && currentPhoto?.id == photo.id) excludePhoto = photo },
                 onZoomChanged = { zoomed ->
                     if (page == pager.currentPage) zoomedPhotoId = photo.id.takeIf { zoomed }
                 },
@@ -299,6 +306,7 @@ internal fun PhotoViewerContent(
                 actionsEnabled = actionsEnabled,
                 onBack = onBack,
                 onMove = { currentPhoto?.let(onMove) },
+                onExclude = { excludePhoto = currentPhoto },
                 onDelete = { currentPhoto?.let(onDelete) },
                 modifier = Modifier.onSizeChanged { headerHeight = it.height },
             )
@@ -323,6 +331,12 @@ internal fun PhotoViewerContent(
     }
 
     detailsPhoto?.let { PhotoViewerDetails(it, onDismiss = { detailsPhoto = null }) }
+    excludePhoto?.let {
+        ExcludePhotoFolderDialog(it, onConfirm = { path ->
+            excludePhoto = null
+            onExcludeFolder(path)
+        }, onDismiss = { excludePhoto = null })
+    }
 }
 
 private fun viewerChromeEnter(animated: Boolean, edge: Alignment.Vertical): EnterTransition =
@@ -342,6 +356,7 @@ private fun ZoomableViewerPhoto(
     headerInset: Dp,
     toolbarInset: Dp,
     onPhotoTap: () -> Unit,
+    onExclude: () -> Unit,
     onZoomChanged: (Boolean) -> Unit,
 ) {
     var scale by remember(photo.id) { mutableStateOf(1f) }
@@ -349,8 +364,8 @@ private fun ZoomableViewerPhoto(
     var containerSize by remember(photo.id) { mutableStateOf(IntSize.Zero) }
     var decodedSize by remember(photo.id, photo.uri) { mutableStateOf(IntSize(photo.width, photo.height)) }
     var loading by remember(photo.id, photo.uri) { mutableStateOf(true) }
-    var failed by remember(photo.id, photo.uri) { mutableStateOf(false) }
     var attempt by remember(photo.id, photo.uri) { mutableIntStateOf(0) }
+    val load = rememberPhotoLoad(photo, attempt)
     var zoomAnimation by remember(photo.id) { mutableStateOf<Job?>(null) }
     var motionSource by remember(photo.id) { mutableStateOf<MotionPhotoPlaybackSource.Ready?>(null) }
     var motionLoading by remember(photo.id) { mutableStateOf(false) }
@@ -503,21 +518,18 @@ private fun ZoomableViewerPhoto(
                 val request = remember(context, photo) { photoImageRequest(context, photo, "viewer_photo", 1440, 1920) }
                 key(attempt) {
                     AsyncImage(
-                        model = request,
+                        model = load.request(request),
                         contentDescription = photo.displayName,
                         placeholder = morphSource?.painter,
-                        onLoading = {
-                            loading = true
-                            failed = false
-                        },
+                        onLoading = { loading = true },
                         onSuccess = { state ->
                             loading = false
-                            failed = false
+                            load.succeeded()
                             decodedSize = IntSize(state.result.image.width, state.result.image.height)
                         },
                         onError = {
-                            loading = false
-                            failed = true
+                            load.failed(it.result.throwable)
+                            loading = load.failure == null
                         },
                         modifier = Modifier.fillMaxSize().graphicsLayer {
                             alpha = if (movingPhoto?.isMoving?.invoke() == true) 0f else 1f
@@ -532,15 +544,33 @@ private fun ZoomableViewerPhoto(
                 if (loading && morphSource?.painter == null) {
                     CircularProgressIndicator(Modifier.size(28.dp), color = Color.White, strokeWidth = 2.dp)
                 }
-                if (failed) {
-                    Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(stringResource(R.string.viewer_photo_unavailable), color = Color.White)
-                        TextButton(onClick = { attempt += 1 }) { Text(stringResource(R.string.viewer_retry_photo)) }
+                if (load.failure != null || load.thumbnailOnly) {
+                    Column(
+                        Modifier.align(if (load.thumbnailOnly) Alignment.BottomCenter else Alignment.Center)
+                            .padding(top = headerInset, bottom = toolbarInset).padding(horizontal = 20.dp)
+                            .verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (load.thumbnailOnly) {
+                            ThumbnailNotice()
+                        } else {
+                            Text(stringResource(R.string.viewer_photo_unavailable), color = Color.White, style = MaterialTheme.typography.titleLarge)
+                            Text(photo.displayName, color = Color.White)
+                            Text(photo.exclusionPath.ifEmpty { stringResource(R.string.photo_unknown_path) }, color = Color.LightGray)
+                            load.failure?.let { Text(stringResource(it), color = Color.LightGray) }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { attempt += 1 }) { Text(stringResource(R.string.viewer_retry_photo)) }
+                            if (photo.exclusionPath.isNotEmpty()) {
+                                TextButton(onClick = onExclude) { Text(stringResource(R.string.photo_exclude_folder)) }
+                            }
+                        }
                     }
                 }
             }
 
-            if (showControls && canPlayMotion && scale <= 1.01f && (!useLongPreview || !longPreviewZoomed)) {
+            if (showControls && load.failure == null && !load.thumbnailOnly && canPlayMotion && scale <= 1.01f && (!useLongPreview || !longPreviewZoomed)) {
                 Surface(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)

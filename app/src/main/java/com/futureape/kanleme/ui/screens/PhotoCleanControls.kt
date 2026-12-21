@@ -24,6 +24,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material3.IconButton
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -86,56 +89,96 @@ internal fun PhotoCleanHeader(
     onProgressClick: (() -> Unit)? = null,
     onFilterClick: (() -> Unit)? = null,
     controlsAnimationMillis: Int = 210,
+    tablet: Boolean = false,
 ) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(PhotoControlGap)) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(PhotoControlGap),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            KeepixRoundButton(
-                Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                stringResource(R.string.a11y_back),
-                buttonSize = PhotoButtonSize,
-                onClick = onBack,
-            )
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                if (displayOptions.showTopBar) {
-                    Column(
-                        Modifier.widthIn(max = 220.dp).fillMaxWidth()
-                            .then(if (onProgressClick != null) Modifier.clickable(onClick = onProgressClick) else Modifier),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Text(
-                            stringResource(R.string.immersive_progress_target, progressPercent),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                            textAlign = TextAlign.Center,
-                        )
-                        Box(Modifier.fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = 0.20f), CircleShape)) {
-                            Box(
-                                Modifier.fillMaxWidth((progressPercent / 100f).coerceIn(0f, 1f)).fillMaxHeight()
-                                    .background(Color.White.copy(alpha = 0.90f), CircleShape),
-                            )
-                        }
-                    }
+    val back: @Composable () -> Unit = {
+        KeepixRoundButton(
+            Icons.AutoMirrored.Rounded.KeyboardArrowLeft, stringResource(R.string.a11y_back),
+            buttonSize = PhotoButtonSize, onClick = onBack,
+        )
+    }
+    val focus: @Composable () -> Unit = {
+        KeepixRoundButton(
+            if (focusMode) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+            stringResource(if (focusMode) R.string.photo_show_controls else R.string.photo_hide_controls),
+            buttonSize = PhotoButtonSize, onClick = onToggleFocus,
+        )
+    }
+    val progress: @Composable () -> Unit = {
+        if (displayOptions.showTopBar) {
+            Column(
+                Modifier.widthIn(max = 220.dp).fillMaxWidth()
+                    .then(if (onProgressClick != null) Modifier.clickable(onClick = onProgressClick) else Modifier),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    stringResource(R.string.immersive_progress_target, progressPercent),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                )
+                Box(Modifier.fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = 0.20f), CircleShape)) {
+                    Box(Modifier.fillMaxWidth((progressPercent / 100f).coerceIn(0f, 1f)).fillMaxHeight()
+                        .background(Color.White.copy(alpha = 0.90f), CircleShape))
                 }
             }
-            KeepixRoundButton(
-                if (focusMode) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                stringResource(if (focusMode) R.string.photo_show_controls else R.string.photo_hide_controls),
-                buttonSize = PhotoButtonSize,
-                onClick = onToggleFocus,
-            )
         }
+    }
+    val filters: @Composable () -> Unit = {
         androidx.compose.animation.AnimatedVisibility(
             visible = !focusMode && displayOptions.showFilterChips,
             enter = fadeIn(tween(controlsAnimationMillis)) + expandVertically(tween(controlsAnimationMillis), expandFrom = Alignment.Top),
             exit = fadeOut(tween(controlsAnimationMillis)) + shrinkVertically(tween(controlsAnimationMillis), shrinkTowards = Alignment.Top),
         ) {
             PhotoFilterControls(mediaFilters, selectedMediaIndex, dateFilterLabel, remaining, onMediaSelected, onDateClick, onFilterClick)
+        }
+    }
+    if (tablet) {
+        TabletPhotoHeader(modifier, back, focus, progress, filters)
+    } else {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(PhotoControlGap)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(PhotoControlGap),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                back()
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { progress() }
+                focus()
+            }
+            filters()
+        }
+    }
+}
+
+@Composable
+private fun TabletPhotoHeader(
+    modifier: Modifier,
+    back: @Composable () -> Unit,
+    focus: @Composable () -> Unit,
+    progress: @Composable () -> Unit,
+    filters: @Composable () -> Unit,
+) {
+    BoxWithConstraints(modifier) {
+        val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val singleRow = maxWidth >= 812.dp * scale
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                back()
+                if (singleRow) {
+                    Box(Modifier.weight(1f).padding(start = 14.dp), contentAlignment = Alignment.CenterStart) {
+                        Box(Modifier.widthIn(max = 400.dp)) { filters() }
+                    }
+                    Box(Modifier.width(180.dp), contentAlignment = Alignment.Center) { progress() }
+                    Spacer(Modifier.weight(1f))
+                } else {
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { progress() }
+                }
+                focus()
+            }
+            if (!singleRow) Box(Modifier.widthIn(max = 480.dp)) { filters() }
         }
     }
 }
@@ -252,6 +295,8 @@ internal fun PhotoCleanFooter(
     displayOptions: PhotoCleanDisplayOptions,
     focusMode: Boolean,
     inSidePanel: Boolean,
+    tablet: Boolean,
+    onExclude: (() -> Unit)?,
     swapShareAndUndo: Boolean,
     undoEnabled: Boolean,
     onShare: () -> Unit,
@@ -261,6 +306,13 @@ internal fun PhotoCleanFooter(
     modifier: Modifier = Modifier,
     onInfoClick: (() -> Unit)? = null,
 ) {
+    if (tablet) {
+        TabletPhotoToolbar(
+            photo, displayOptions, focusMode, swapShareAndUndo, undoEnabled,
+            onShare, onUndo, onFolderClick, onInfoPositioned, onInfoClick, onExclude, modifier,
+        )
+        return
+    }
     val shareButton: @Composable () -> Unit = {
         KeepixRoundButton(Icons.Rounded.Share, stringResource(R.string.a11y_share), buttonSize = PhotoButtonSize, onClick = onShare)
     }
@@ -279,6 +331,7 @@ internal fun PhotoCleanFooter(
             showFolder = displayOptions.showFolderChips,
             onFolderClick = onFolderClick,
             onInfoClick = onInfoClick,
+            onExclude = onExclude,
             modifier = infoModifier.onGloballyPositioned { onInfoPositioned(it.boundsInRoot()) },
         )
     }
@@ -317,6 +370,7 @@ private fun PhotoCleanInfo(
     showFolder: Boolean,
     onFolderClick: () -> Unit,
     onInfoClick: (() -> Unit)?,
+    onExclude: (() -> Unit)?,
     modifier: Modifier,
 ) {
     val place = photo.locationName?.takeIf { it.isNotBlank() }
@@ -347,12 +401,104 @@ private fun PhotoCleanInfo(
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
+            if (onExclude != null) {
+                IconButton(onClick = onExclude) {
+                    Icon(Icons.Rounded.Block, stringResource(R.string.photo_exclude_folder), Modifier.size(19.dp))
+                }
+            }
             if (showFolder) {
                 val folderAction = if (onInfoClick != null) {
                     Modifier.clickable(role = Role.Button, onClickLabel = archiveLabel, onClick = onFolderClick)
                 } else Modifier
                 Icon(Icons.Rounded.Folder, contentDescription = if (onInfoClick != null) archiveLabel else null,
                     modifier = folderAction.size(18.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun TabletPhotoToolbar(
+    photo: PhotoEntity,
+    options: PhotoCleanDisplayOptions,
+    focused: Boolean,
+    swap: Boolean,
+    canUndo: Boolean,
+    share: () -> Unit,
+    undo: () -> Unit,
+    archive: () -> Unit,
+    onInfoPositioned: (Rect) -> Unit,
+    onInfoClick: (() -> Unit)?,
+    onExclude: (() -> Unit)?,
+    modifier: Modifier,
+) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        if (focused) {
+            KeepixRoundButton(Icons.AutoMirrored.Rounded.Undo, stringResource(R.string.action_undo),
+                buttonSize = PhotoButtonSize, enabled = canUndo, onClick = undo)
+            return@Box
+        }
+        Surface(
+            shape = RoundedCornerShape(32.dp),
+            color = PhotoPanelColor.copy(alpha = 0.82f),
+            contentColor = Color.White,
+            border = PhotoPanelBorder,
+        ) {
+            Row(
+                Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            ) {
+                for (action in photoBottomActionOrder(swap)) {
+                    when (action) {
+                        PhotoBottomAction.SHARE -> if (options.showActionRail) {
+                            IconButton(onClick = share) { Icon(Icons.Rounded.Share, stringResource(R.string.a11y_share)) }
+                        }
+                        PhotoBottomAction.UNDO -> if (options.showActionRail) {
+                            IconButton(onClick = undo, enabled = canUndo) {
+                                Icon(Icons.AutoMirrored.Rounded.Undo, stringResource(R.string.action_undo))
+                            }
+                        }
+                        PhotoBottomAction.INFO -> {
+                            if (options.showInfoBar) {
+                                val open = onInfoClick ?: archive.takeIf { options.showFolderChips }
+                                val archiveLabel = stringResource(R.string.photo_archive_current_title)
+                                Row(
+                                    Modifier.weight(1f).heightIn(min = 48.dp)
+                                        .onGloballyPositioned { onInfoPositioned(it.boundsInRoot()) }
+                                        .background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(24.dp))
+                                        .then(if (open == null) Modifier else Modifier.clickable(
+                                            onClickLabel = archiveLabel, role = Role.Button, onClick = open,
+                                        )).padding(horizontal = 16.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                                ) {
+                                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(keepixRelativeDateLabel(photo.dateTaken),
+                                            style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        val subtitle = if (options.showFolderChips) photo.folderName else photo.displayName
+                                        Text(subtitle, color = Color.White.copy(alpha = 0.72f),
+                                            style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (options.showFolderChips) {
+                                        val iconAction = if (onInfoClick != null) Modifier.clickable(
+                                            onClickLabel = archiveLabel, role = Role.Button, onClick = archive,
+                                        ) else Modifier
+                                        Icon(Icons.Rounded.Folder, if (onInfoClick != null) archiveLabel else null,
+                                            iconAction.size(20.dp))
+                                    }
+                                }
+                            }
+                            if (onExclude != null) {
+                                IconButton(onClick = onExclude) {
+                                    Icon(Icons.Rounded.Block, stringResource(R.string.photo_exclude_folder), Modifier.size(21.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!options.showActionRail) PhotoOverflowActionMenu(canUndo, share, undo)
             }
         }
     }

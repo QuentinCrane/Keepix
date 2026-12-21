@@ -92,6 +92,19 @@ internal fun homePhotoCoverImageRequest(context: Context, photo: PhotoEntity, fe
         height = if (featured) 1024 else 560,
     )
 
+// A bounded, static decode can still render a frame when the animated or platform
+// decoder rejects the original. Never put this result under the full preview key.
+internal fun photoCompatibilityRequest(context: Context, photo: PhotoEntity): ImageRequest =
+    ImageRequest.Builder(context)
+        .data(photoContentUri(photo))
+        .memoryCacheKey(photoCacheKey(photo, "static_fallback"))
+        .diskCachePolicy(CachePolicy.DISABLED)
+        .decoderFactory(staticPhotoDecoder)
+        .size(1080, 1440)
+        .scale(Scale.FIT)
+        .crossfade(false)
+        .build()
+
 internal fun photoBackdropImageRequest(context: Context, photo: PhotoEntity): ImageRequest =
     ImageRequest.Builder(context)
         .data(photoContentUri(photo))

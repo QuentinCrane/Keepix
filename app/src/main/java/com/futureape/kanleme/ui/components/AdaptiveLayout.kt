@@ -28,9 +28,18 @@ fun AdaptiveCenter(
 
 internal val PrimaryRailSpace = 92.dp
 
-// Use window dimensions for navigation and the remaining content width for each screen.
+internal fun isTabletLayout(width: Dp, height: Dp): Boolean =
+    width >= 600.dp && height >= 480.dp
+
+// Only move the dock to the side in short windows where it competes with the photo.
 internal fun usesNavigationRail(width: Dp, height: Dp): Boolean =
-    width >= 600.dp && (height >= 480.dp || (width >= 840.dp && height >= 360.dp))
+    width >= 840.dp && height >= 360.dp && height < 480.dp
+
+@Composable
+internal fun windowUsesTabletLayout(): Boolean {
+    val window = LocalWindowInfo.current.containerSize
+    return with(LocalDensity.current) { isTabletLayout(window.width.toDp(), window.height.toDp()) }
+}
 
 @Composable
 internal fun windowUsesNavigationRail(): Boolean {
@@ -39,7 +48,7 @@ internal fun windowUsesNavigationRail(): Boolean {
 }
 
 internal fun useSideControls(width: Dp, height: Dp): Boolean =
-    (width >= 560.dp && height < 420.dp) || (width >= 800.dp && width >= height)
+    width >= 560.dp && height < 420.dp
 
 internal fun favoriteColumnOptions(contentWidth: Dp): Pair<Int, Int> {
     val dense = ((contentWidth + 10.dp) / 140.dp).toInt().coerceIn(3, 8)

@@ -1,5 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="photo_exclude_folder">屏蔽所在文件夹</string>
+    <string name="photo_exclude_confirm">确认屏蔽</string>
+    <string name="photo_exclude_body">整理时将跳过这个文件夹及其子目录内的照片和视频。原文件会保留，可在“设置 → 排除文件夹”中恢复。</string>
+    <string name="photo_exclude_done">已屏蔽此文件夹</string>
+    <string name="photo_access_denied">没有读取这张照片的权限</string>
+    <string name="photo_source_missing">找不到原文件或文件暂时不可用</string>
+    <string name="photo_unsupported">无法解码原图，文件可能已损坏或格式不受支持</string>
+    <string name="photo_thumbnail_only">原图无法读取，当前显示缩略图</string>
+    <string name="photo_tap_details">点按查看详情</string>
+    <string name="photo_unknown_path">未提供文件夹路径</string>
+    <string name="photo_exclude_error">未能保存屏蔽设置，请重试</string>
     <string name="viewer_photo_details">照片详情</string>
     <string name="viewer_date_taken">拍摄时间</string>
     <string name="viewer_photo_favorited">已收藏</string>

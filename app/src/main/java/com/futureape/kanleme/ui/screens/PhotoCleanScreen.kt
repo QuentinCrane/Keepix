@@ -203,6 +203,7 @@ fun PhotoCleanScreen(
     var showGuide by remember { mutableStateOf(false) }
     var showDatePicker by rememberSaveable { mutableStateOf(false) }
     var showFolderPicker by rememberSaveable { mutableStateOf(false) }
+    var excludePhoto by remember { mutableStateOf<PhotoEntity?>(null) }
     var showDayMemory by rememberSaveable { mutableStateOf(false) }
     var photoSwipeFeedback by remember { mutableStateOf(PhotoSwipeFeedback()) }
     val guideTargets = remember { mutableStateMapOf<PhotoGuideTarget, Rect>() }
@@ -547,7 +548,14 @@ fun PhotoCleanScreen(
                  } else organizerDateModeLabel(scope.dateMode),
                 onDateClick = { if (!showGuide) { haptics.tick(); showDatePicker = true } },
                 onFolderClick = { if (!showGuide) { haptics.tick(); showFolderPicker = true } },
+                onExclude = { if (!showGuide) { haptics.tick(); excludePhoto = currentPhoto } },
             )
+            excludePhoto?.let {
+                ExcludePhotoFolderDialog(it, onConfirm = { path ->
+                    excludePhoto = null
+                    viewModel.addExcludedFolder(path)
+                }, onDismiss = { excludePhoto = null })
+            }
             androidx.compose.animation.AnimatedVisibility(visible = showGuide, modifier = Modifier.fillMaxSize()) {
                 PhotoPositionGuideOverlay(
                     targets = guideTargets,

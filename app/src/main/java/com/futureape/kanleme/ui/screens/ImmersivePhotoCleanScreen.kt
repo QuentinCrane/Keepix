@@ -170,6 +170,7 @@ internal fun ImmersivePhotoCleanContent(
     dateFilterLabel: String,
     onDateClick: () -> Unit,
     onFolderClick: () -> Unit,
+    onExclude: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     previewActions: PhotoCleanPreviewActions? = null,
     contentPadding: PaddingValues? = null,
@@ -203,12 +204,14 @@ internal fun ImmersivePhotoCleanContent(
         ) {
             val compactHeight = maxHeight < 420.dp
             val showSideControls = useSideControls(maxWidth, maxHeight)
-            val stageLimit = if (showSideControls) 1360.dp else 700.dp
+            val tablet = maxWidth >= 568.dp && !compactHeight
+            val stageLimit = if (showSideControls || tablet) 1360.dp else 700.dp
             val decodeViewport = with(LocalDensity.current) {
                 IntSize(minOf(maxWidth, stageLimit).roundToPx(), maxHeight.roundToPx())
             }
             val header: @Composable (Modifier) -> Unit = { widthModifier ->
                 PhotoCleanHeader(
+                    tablet = tablet,
                     displayOptions = displayOptions,
                     focusMode = focusMode,
                     progressPercent = progressPercent,
@@ -269,6 +272,8 @@ internal fun ImmersivePhotoCleanContent(
                 ) { focused ->
                     PhotoCleanFooter(
                         photo = currentPhoto,
+                        tablet = tablet,
+                        onExclude = onExclude?.takeIf { focused == focusMode && currentPhoto.exclusionPath.isNotEmpty() },
                         displayOptions = displayOptions,
                         focusMode = focused,
                         inSidePanel = showSideControls,
@@ -293,7 +298,19 @@ internal fun ImmersivePhotoCleanContent(
                 }
             }
             val verticalPadding = if (compactHeight) 6.dp else 10.dp
-            if (showSideControls) {
+            if (tablet) {
+                val edge = (maxWidth * 0.032f).coerceIn(10.dp, 48.dp)
+                Column(
+                    Modifier.align(Alignment.Center).widthIn(max = stageLimit).fillMaxSize()
+                        .padding(top = 14.dp, bottom = 18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    header(Modifier.fillMaxWidth().padding(horizontal = edge).zIndex(1f))
+                    movableDeck(Modifier.fillMaxWidth().weight(1f))
+                    footer(Modifier.widthIn(max = 512.dp).fillMaxWidth().zIndex(1f))
+                }
+            } else if (showSideControls) {
                 val fullSideWidth = (maxWidth * (if (compactHeight) 0.46f else 0.34f)).coerceIn(300.dp, 416.dp)
                 val sideWidth by animateDpAsState(
                     targetValue = if (focusMode) 192.dp else fullSideWidth,

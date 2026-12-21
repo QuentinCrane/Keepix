@@ -74,7 +74,7 @@ class PhotoCleanControlsTest {
     }
 
     @Test
-    fun tabletLandscapeShowsAllControlsBesideThePhoto() {
+    fun tabletLandscapeCentersThePhotoBetweenTheTopAndBottomControls() {
         checkControls(width = 1280.dp, height = 800.dp, fontScale = 1.25f)
     }
 
@@ -130,6 +130,9 @@ class PhotoCleanControlsTest {
         if (width > height) {
             assertTrue("Photo $photoBounds takes less than half of $window vertically", photoBounds.height >= window.height / 2)
         }
+        if (width >= 600.dp && height >= 480.dp) {
+            assertEquals(window.center.x, photoBounds.center.x, 2f)
+        }
         val media = button(R.string.photo_filter_title)
         val date = button(R.string.photo_date_filter)
         val folder = composeRule.onNodeWithText(folderName)
@@ -142,7 +145,7 @@ class PhotoCleanControlsTest {
             val bounds = node.assertIsDisplayed().assertHasClickAction().fetchSemanticsNode().boundsInRoot
             assertInside(window, bounds)
             assertFalse("Control $bounds overlaps the photo at $photoBounds", bounds.overlaps(photoBounds))
-            val gap = if (width > height) bounds.left - photoBounds.right
+            val gap = if (width > height && height < 420.dp) bounds.left - photoBounds.right
                 else maxOf(photoBounds.top - bounds.bottom, bounds.top - photoBounds.bottom)
             assertTrue("Expected a clear gap between $bounds and $photoBounds", gap >= window.width / width.value * 9f)
         }

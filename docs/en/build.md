@@ -2,7 +2,7 @@
 
 Use JDK 17 and Android SDK 37.1 with Android Studio or the Gradle Wrapper from the project root.
 
-The current app version is `2.3.6` with `versionCode = 62`, `minSdk = 30`, `compileSdk = 37.1`, and `targetSdk = 36`.
+The current app version is `2.3.7` with `versionCode = 63`, `minSdk = 30`, `compileSdk = 37.1`, and `targetSdk = 36`.
 
 ## Debug Build
 

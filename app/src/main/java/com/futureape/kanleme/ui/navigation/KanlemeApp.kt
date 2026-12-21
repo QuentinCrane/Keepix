@@ -69,6 +69,7 @@ import com.futureape.kanleme.R
 import com.futureape.kanleme.ui.components.FloatingGlassRail
 import com.futureape.kanleme.ui.components.PrimaryRailSpace
 import com.futureape.kanleme.ui.components.windowUsesNavigationRail
+import com.futureape.kanleme.ui.components.windowUsesTabletLayout
 import com.futureape.kanleme.ui.components.FloatingGlassNav
 import com.futureape.kanleme.ui.components.LiquidBackground
 import com.futureape.kanleme.ui.components.LocalMorphRegistry
@@ -138,6 +139,7 @@ fun KanlemeApp(
     var lastNavIndex by remember { mutableIntStateOf(0) }
     SideEffect { if (navIndex >= 0) lastNavIndex = navIndex }
     val useSideRail = windowUsesNavigationRail()
+    val tablet = windowUsesTabletLayout()
     val homeBottomPadding = if (useSideRail) 30.dp else 108.dp
     val haptic = rememberHapticKit(settings)
     fun openVideoCleaning() {
@@ -457,6 +459,7 @@ fun KanlemeApp(
                 exit = fadeOut(tween(chromeDuration)),
             ) {
                 FloatingGlassNav(
+                    tablet = tablet,
                     selectedIndex = selectedNavIndex,
                     items = navItems,
                     onSelected = onNavSelected,
@@ -538,14 +541,16 @@ private fun NavGraphBuilder.morphComposable(
         val animatedScope = this
         val background = if (route in darkRoutes)
             Color.Black else MaterialTheme.colorScheme.background
-        val useRail = route in NavigationContract.primaryRoutes && windowUsesNavigationRail()
+        val primary = route in NavigationContract.primaryRoutes
+        val useRail = primary && windowUsesNavigationRail()
+        val tablet = primary && route != Destinations.HOME && windowUsesTabletLayout()
         // Keep the morph's coordinate space fixed when a destination changes navigation chrome.
         MorphDestination(entry.id, animatedScope, background, imageDestination = route == Destinations.VIEWER,
             morphEnabled = morphEnabled, entryLifecycle = entry.lifecycle) {
-            val railPadding = if (useRail) Modifier
+            val insetPadding = if (useRail || tablet) Modifier
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-                .padding(start = PrimaryRailSpace) else Modifier
-            Box(Modifier.fillMaxSize().then(railPadding)) { content(animatedScope, entry) }
+                .padding(start = if (useRail) PrimaryRailSpace else 0.dp) else Modifier
+            Box(Modifier.fillMaxSize().then(insetPadding)) { content(animatedScope, entry) }
         }
     }
 }

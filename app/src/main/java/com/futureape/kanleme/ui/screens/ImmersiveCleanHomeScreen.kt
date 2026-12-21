@@ -77,6 +77,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.unit.Dp
+import com.futureape.kanleme.ui.components.isTabletLayout
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -162,6 +165,7 @@ internal fun ImmersiveCleanHomeScreen(
                 KeepixPreviewItem(
                     photo.uri, photo.displayName, false, photoDisplayAspectRatio(photo),
                     homePhotoCoverImageRequest(context, photo, featured = index == 0),
+                    photo,
                 )
             }
         } else {
@@ -216,11 +220,9 @@ internal fun ImmersiveCleanHomeScreen(
         )
         AdaptiveCenter(maxWidth = 1280.dp) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                val split = maxWidth >= 760.dp && maxWidth >= maxHeight && maxHeight >= 460.dp
-                val menuWidth = (maxWidth * 0.32f).coerceIn(296.dp, 360.dp)
+                val tablet = isTabletLayout(maxWidth, maxHeight)
                 val selectorTop = if (maxHeight < 500.dp) 30.dp else 58.dp
                 val deckHeightLimit = if (maxWidth < 500.dp) 650.dp else maxHeight
-                LaunchedEffect(split) { if (split) menuExpanded = false }
                 fun closeMenu() {
                     menuExpanded = false
                     menuPanel = KeepixMenuPanel.ROOT
@@ -228,7 +230,6 @@ internal fun ImmersiveCleanHomeScreen(
                 val menu: @Composable () -> Unit = {
                     KeepixQueueMenu(
                         modifier = Modifier.fillMaxWidth(),
-                        persistent = split,
                         selectedIsPhoto = selectedIsPhoto,
                         mediaType = photoScope.mediaType,
                         photoScope = photoScope,
@@ -282,6 +283,7 @@ internal fun ImmersiveCleanHomeScreen(
                 val deck: @Composable (Modifier) -> Unit = { modifier ->
                     KeepixHomeDeck(
                         items = previews,
+                        tablet = tablet,
                         preparing = if (selectedIsPhoto) photoPreparing else videoPreparing,
                         selectedIsPhoto = selectedIsPhoto,
                         canOpen = canOpenDeck,
@@ -291,15 +293,29 @@ internal fun ImmersiveCleanHomeScreen(
                         modifier = modifier,
                     )
                 }
-                if (split) {
-                    Row(
-                        Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 24.dp, vertical = 20.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(24.dp),
-                    ) {
-                        Box(Modifier.width(menuWidth)) { menu() }
-                        deck(Modifier.weight(1f).fillMaxHeight())
+                val selector: @Composable () -> Unit = {
+                    if (!menuExpanded) {
+                        KeepixQueueSelector(
+                            selectedIsPhoto = selectedIsPhoto,
+                            mediaType = photoScope.mediaType,
+                            scopeLabel = if (selectedIsPhoto && photoScope.dateMode != "all") {
+                                dateModeMenuLabel(photoScope.dateMode)
+                            } else null,
+                            onClick = { menuExpanded = true },
+                        )
                     }
+                }
+                if (tablet) {
+                    TabletLibrary(
+                        bottomInset = contentPadding.calculateBottomPadding(),
+                        selector = selector,
+                        onFavorites = onFavorites,
+                        onTrash = onTrash,
+                        menuExpanded = menuExpanded,
+                        closeMenu = { closeMenu() },
+                        menu = menu,
+                        deck = deck,
+                    )
                 } else {
                     Box(Modifier.align(Alignment.TopCenter).widthIn(max = 760.dp).fillMaxSize()) {
                         Column(
@@ -310,16 +326,7 @@ internal fun ImmersiveCleanHomeScreen(
                             verticalArrangement = Arrangement.spacedBy(18.dp),
                         ) {
                             Box(Modifier.height(50.dp).zIndex(2f), contentAlignment = Alignment.CenterStart) {
-                                if (!menuExpanded) {
-                                    KeepixQueueSelector(
-                                        selectedIsPhoto = selectedIsPhoto,
-                                        mediaType = photoScope.mediaType,
-                                        scopeLabel = if (selectedIsPhoto && photoScope.dateMode != "all") {
-                                            dateModeMenuLabel(photoScope.dateMode)
-                                        } else null,
-                                        onClick = { menuExpanded = true },
-                                    )
-                                }
+                                selector()
                             }
                             deck(Modifier.weight(1f, fill = false).heightIn(max = deckHeightLimit).fillMaxSize())
                         }
@@ -347,6 +354,61 @@ internal fun ImmersiveCleanHomeScreen(
     }
 }
 
+@Composable
+private fun TabletLibrary(
+    bottomInset: Dp,
+    selector: @Composable () -> Unit,
+    onFavorites: () -> Unit,
+    onTrash: () -> Unit,
+    menuExpanded: Boolean,
+    closeMenu: () -> Unit,
+    menu: @Composable () -> Unit,
+    deck: @Composable (Modifier) -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding()) {
+        val edge = (maxWidth * 0.045f).coerceIn(28.dp, 60.dp)
+        val top = (maxHeight * 0.03f).coerceIn(12.dp, 32.dp)
+        // Leave the corners free for the library controls. The front photo always
+        // shares its horizontal centre with the review stage and the dock.
+        deck(
+            Modifier.align(Alignment.Center).padding(
+                top = top + if (maxWidth > maxHeight) 26.dp else 60.dp,
+                bottom = bottomInset,
+            ).fillMaxSize(),
+        )
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = edge).padding(top = top),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(24.dp),
+        ) {
+            Box(Modifier.weight(1f)) { selector() }
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = Color(0xFF2D2D2D).copy(alpha = 0.72f),
+                contentColor = Color.White,
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+            ) {
+                Row(Modifier.padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.IconButton(onClick = onFavorites, modifier = Modifier.size(50.dp)) {
+                        Icon(Icons.Rounded.FavoriteBorder, stringResource(R.string.me_favorites))
+                    }
+                    Box(Modifier.width(1.dp).height(18.dp).background(Color.White.copy(alpha = 0.18f)))
+                    androidx.compose.material3.IconButton(onClick = onTrash, modifier = Modifier.size(50.dp)) {
+                        Icon(Icons.Rounded.Delete, stringResource(R.string.me_trash))
+                    }
+                }
+            }
+        }
+        MorphPanel(
+            visible = menuExpanded,
+            background = Color(0xFF202020),
+            alignment = Alignment.TopStart,
+            onDismiss = closeMenu,
+            modifier = Modifier.padding(start = edge, top = top, bottom = 24.dp).width(348.dp),
+        ) { menu() }
+    }
+}
+
 private enum class KeepixMenuPanel {
     ROOT,
     RANGE,
@@ -360,6 +422,7 @@ private data class KeepixPreviewItem(
     val video: Boolean,
     val aspectRatio: Float,
     val imageModel: ImageRequest? = null,
+    val photo: PhotoEntity? = null,
 )
 
 private fun keepixPhotoAspectRatio(width: Int, height: Int): Float =
@@ -411,7 +474,6 @@ private fun KeepixQueueSelector(
 @Composable
 private fun KeepixQueueMenu(
     modifier: Modifier,
-    persistent: Boolean,
     selectedIsPhoto: Boolean,
     mediaType: String,
     photoScope: CleaningScope,
@@ -450,16 +512,15 @@ private fun KeepixQueueMenu(
                 modifier = Modifier
                     .height(50.dp)
                     .fillMaxWidth()
-                    .then(if (persistent) Modifier else Modifier.clickable(onClick = onToggle))
+                    .clickable(onClick = onToggle)
                     .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(9.dp),
             ) {
-                if (!persistent) Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(19.dp), tint = Color.White.copy(alpha = 0.84f))
-                Icon(if (persistent) Icons.Rounded.Tune else if (selectedIsPhoto) Icons.Rounded.PhotoLibrary else Icons.Rounded.Movie, contentDescription = null, modifier = Modifier.size(22.dp), tint = Color.White)
+                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(19.dp), tint = Color.White.copy(alpha = 0.84f))
+                Icon(if (selectedIsPhoto) Icons.Rounded.PhotoLibrary else Icons.Rounded.Movie, contentDescription = null, modifier = Modifier.size(22.dp), tint = Color.White)
                 Text(
-                    if (persistent) stringResource(R.string.settings_organize)
-                    else if (selectedIsPhoto) photoTypeMenuLabel(mediaType) else stringResource(R.string.immersive_video_label),
+                    if (selectedIsPhoto) photoTypeMenuLabel(mediaType) else stringResource(R.string.immersive_video_label),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Black,
                 )
@@ -680,6 +741,7 @@ private fun KeepixHomeCircle(icon: ImageVector, onClick: () -> Unit) {
 
 @Composable
 private fun KeepixHomeDeck(
+    tablet: Boolean,
     items: List<KeepixPreviewItem>,
     preparing: Boolean,
     selectedIsPhoto: Boolean,
@@ -743,7 +805,7 @@ private fun KeepixHomeDeck(
                         color = Color.White.copy(alpha = 0.58f),
                         trackColor = Color.White.copy(alpha = 0.12f),
                     )
-                } else if (!canOpen) {
+                } else {
                     Text(
                         if (selectedIsPhoto) {
                             stringResource(R.string.immersive_no_pending_photos)
@@ -757,13 +819,33 @@ private fun KeepixHomeDeck(
                 }
             }
         } else {
-            val rotations = listOf(6f, -7f, 9f)
+            val rotations = if (tablet) listOf(2.6f, -10f, 11f) else listOf(6f, -7f, 9f)
             val offsetScale = minOf(maxWidth / 390.dp, maxHeight / 650.dp, 1.2f)
             val offsetsX = listOf(18.dp, -78.dp, 86.dp)
             val offsetsY = listOf(-8.dp, 76.dp, 118.dp)
             val fills = listOf(0.88f, 0.84f, 0.78f)
+            val leadWidth = minOf(maxWidth * 0.61f, maxHeight * 0.89f * visibleItems.first().aspectRatio)
             visibleItems.forEachIndexed { originalIndex, item ->
                 val isTop = originalIndex == 0
+                val cardWidth = when {
+                    !tablet -> minOf(maxWidth * fills[originalIndex], maxHeight * (if (isTop) 0.88f else 0.70f) * item.aspectRatio)
+                    isTop -> leadWidth
+                    else -> minOf(maxWidth * 0.48f, maxHeight * 0.71f * item.aspectRatio)
+                }
+                val x = when {
+                    !tablet -> offsetsX[originalIndex] * offsetScale
+                    isTop -> 0.dp
+                    else -> {
+                        // Overlap the next cards even when their aspect ratios differ.
+                        val reach = minOf((leadWidth + cardWidth) * 0.34f, (maxWidth - cardWidth) * (if (maxWidth < maxHeight) 0.32f else 0.41f))
+                        if (originalIndex == 1) -reach else reach
+                    }
+                }
+                val y = when {
+                    !tablet -> offsetsY[originalIndex] * offsetScale
+                    isTop -> maxHeight * -0.015f
+                    else -> maxHeight * 0.045f
+                }
                 val entryStart = deckEntryStartPx + originalIndex * with(density) { 42.dp.toPx() }
                 val context = LocalContext.current
                 val cardImage = item.imageModel ?: ImageRequest.Builder(context)
@@ -774,14 +856,14 @@ private fun KeepixHomeDeck(
                     modifier = Modifier
                         .align(Alignment.Center)
                         .zIndex(-originalIndex.toFloat())
-                        .width(minOf(maxWidth * fills[originalIndex], maxHeight * (if (isTop) 0.88f else 0.70f) * item.aspectRatio))
+                        .width(cardWidth)
                         .aspectRatio(item.aspectRatio)
                         .graphicsLayer {
                             val entryOffset = deckEntryOffsets.getOrNull(originalIndex)?.value ?: 0f
                             val entryProgress = (1f - entryOffset / entryStart.coerceAtLeast(1f)).coerceIn(0f, 1f)
                             rotationZ = rotations.getOrElse(originalIndex) { 0f }
-                            translationX = offsetsX[originalIndex].toPx() * offsetScale
-                            translationY = offsetsY[originalIndex].toPx() * offsetScale + entryOffset
+                            translationX = x.toPx()
+                            translationY = y.toPx() + entryOffset
                             alpha = entryProgress
                             val baseScale = if (isTop) 1f else 0.96f
                             val entryScale = 0.92f + entryProgress * 0.08f
@@ -789,15 +871,19 @@ private fun KeepixHomeDeck(
                             scaleY = baseScale * entryScale
                         }
                         .then(if (isTop) Modifier.morphAnchor("home-deck", MediaDeckCornerRadius, image = cardImage, imageAspectRatio = item.aspectRatio) else Modifier)
+                        .then(if (tablet) Modifier.shadow(24.dp, MediaDeckShape, clip = false) else Modifier)
                         .clip(MediaDeckShape),
                 ) {
+                    val load = item.photo?.let { rememberPhotoLoad(it) }
                     AsyncImage(
-                        model = cardImage,
+                        model = load?.request(cardImage) ?: cardImage,
                         contentDescription = item.name,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
-                        onSuccess = { if (isTop) onCoverReady() },
+                        onSuccess = { load?.succeeded(); if (isTop) onCoverReady() },
+                        onError = { load?.failed(it.result.throwable) },
                     )
+                    if (load != null) PhotoLoadNotice(load, item.photo, tapForDetails = false)
                     Box(
                         Modifier.fillMaxSize().background(
                             androidx.compose.ui.graphics.Brush.verticalGradient(
@@ -805,6 +891,9 @@ private fun KeepixHomeDeck(
                             )
                         )
                     )
+                    if (tablet && !isTop) {
+                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.20f)))
+                    }
                     if (item.video) {
                         Surface(
                             modifier = Modifier.align(Alignment.TopEnd).padding(14.dp),

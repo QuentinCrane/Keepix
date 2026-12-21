@@ -2456,20 +2456,32 @@ class KanlemeViewModel @Inject constructor(
     }
 
     fun addExcludedFolder(path: String) = viewModelScope.launch {
-        settingsRepository.addExcludedFolder(path)
-        loadPhotoDeck()
-        loadVideoDeck()
+        try {
+            settingsRepository.addExcludedFolder(path)
+        } catch (_: java.io.IOException) {
+            _message.value = uiText(R.string.photo_exclude_error)
+            return@launch
+        }
+        reloadFolderFilteredDecks()
+        _message.value = uiText(R.string.photo_exclude_done)
     }
 
     fun toggleExcludedFolder(path: String) = viewModelScope.launch {
         settingsRepository.toggleExcludedFolder(path)
-        loadPhotoDeck()
-        loadVideoDeck()
+        reloadFolderFilteredDecks()
     }
 
     fun clearExcludedFolders() = viewModelScope.launch {
         settingsRepository.clearExcludedFolders()
-        loadPhotoDeck()
+        reloadFolderFilteredDecks()
+    }
+
+    private fun reloadFolderFilteredDecks() {
+        // A previous preview must not overwrite the new result, even if the last
+        // visible folder was excluded and the new result is empty.
+        invalidatePhotoDeckLoads()
+        invalidateVideoDeckLoads()
+        loadPhotoDeck(replaceWithEmpty = true)
         loadVideoDeck()
     }
 

@@ -855,14 +855,17 @@ private fun SwipePhotoCard(
                 val model = remember(photo.id, photo.updatedAt, decodeSize) {
                     photoImageRequest(context, photo, "photo_fit", decodeSize.width, decodeSize.height)
                 }
+                val load = rememberPhotoLoad(photo)
                 AsyncImage(
-                    model = model,
+                    model = load.request(model),
                     contentDescription = photo.displayName.takeIf { isTop },
                     modifier = Modifier.fillMaxSize().then(imageAnchor),
                     placeholder = displayedPhoto,
                     contentScale = ContentScale.Fit,
-                    onSuccess = { displayedPhoto = it.painter },
+                    onSuccess = { load.succeeded(); displayedPhoto = it.painter },
+                    onError = { load.failed(it.result.throwable) },
                 )
+                PhotoLoadNotice(load, photo, tapForDetails = isTop)
                 if (motion != null) {
                     InlineMotionPhotoPlayer(
                         uri = motion.uri,
