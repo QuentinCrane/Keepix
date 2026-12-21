@@ -68,6 +68,9 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
@@ -89,8 +92,8 @@ object MorphMotion {
     val Easing = CubicBezierEasing(0.22f, 0f, 0.08f, 1f)
     // Keep the source opaque while the destination expands from its anchor.
     fun anchoredExit() = fadeOut(tween(durationMillis = 80, delayMillis = DurationMillis, easing = Easing))
-    fun duration(from: Float, to: Float) = if (from == to) 0 else
-        (DurationMillis * abs(to - from)).roundToInt().coerceIn(80, DurationMillis)
+    fun duration(from: Float, to: Float, fullDuration: Int = DurationMillis) = if (from == to) 0 else
+        (fullDuration * abs(to - from)).roundToInt().coerceIn(80, fullDuration)
     fun contentAlpha(progress: Float) = ((progress - 0.22f) / 0.58f).coerceIn(0f, 1f)
     fun sourceAlpha(progress: Float) = (1f - progress / 0.62f).coerceIn(0f, 1f)
     fun imageHandoff(progress: Float) = ((progress - ImageHandoffStart) / (1f - ImageHandoffStart)).coerceIn(0f, 1f)
@@ -169,6 +172,7 @@ class MorphRegistry {
     var modalDepth by mutableStateOf(0)
     private val entryOrigins = mutableMapOf<String, MorphOrigin?>()
     private val stack = mutableListOf<String>()
+    private val observedEntries = mutableSetOf<String>()
     var movingEntryId: String? = null
         private set
     private var currentEntryId: String? = null
@@ -213,6 +217,30 @@ class MorphRegistry {
 
     fun releaseDisposed(entryId: String) {
         if (entryId !in stack) entryOrigins.remove(entryId)
+    }
+
+    internal fun observeEntryLifecycle(entryId: String, lifecycle: Lifecycle) {
+        if (lifecycle.currentState == Lifecycle.State.DESTROYED) {
+            forgetEntry(entryId)
+            return
+        }
+        if (!observedEntries.add(entryId)) return
+        val observer = object : LifecycleEventObserver {
+            override fun onStateChanged(source: LifecycleOwner, event: Lifecycle.Event) {
+                if (event != Lifecycle.Event.ON_DESTROY) return
+                source.lifecycle.removeObserver(this)
+                forgetEntry(entryId)
+            }
+        }
+        lifecycle.addObserver(observer)
+    }
+
+    private fun forgetEntry(entryId: String) {
+        observedEntries.remove(entryId)
+        stack.remove(entryId)
+        entryOrigins.remove(entryId)
+        unavailableReturnOrigins.remove(entryId)
+        if (pending?.owner == entryId) pending = null
     }
 }
 
@@ -286,81 +314,91 @@ fun MorphDestination(
     background: Color,
     imageDestination: Boolean = false,
     morphEnabled: Boolean = true,
+    entryLifecycle: Lifecycle? = null,
     content: @Composable () -> Unit,
 ) {
     val registry = LocalMorphRegistry.current
     val currentEntry = LocalMorphOwner.current
     val animationsEnabled = LocalMorphAnimationsEnabled.current
     val origin = registry?.originFor(entryId)
+    if (registry != null && entryLifecycle != null) {
+        SideEffect { registry.observeEntryLifecycle(entryId, entryLifecycle) }
+    }
     DisposableEffect(registry, entryId) {
         onDispose { registry?.releaseDisposed(entryId) }
     }
     CompositionLocalProvider(LocalMorphOwner provides entryId) {
         if (!morphEnabled) {
             content()
-        } else if (origin == null) {
-            Box(Modifier.fillMaxSize().background(background)) { content() }
         } else {
-            val opening = registry.movingEntryId == entryId
-            // While seeking back, Navigation keeps the outgoing entry current until the gesture commits.
-            val canReturn = currentEntry == entryId || currentEntry == origin.owner
-            val returning = canReturn && scope.transition.targetState == EnterExitState.PostExit
-            val canUseReturnOrigin = registry.isReturnOriginAvailable(entryId)
-            val entrance = remember(origin.id) { Animatable(if (opening && animationsEnabled) 0f else 1f) }
-            LaunchedEffect(entrance, returning, animationsEnabled) {
-                if (!animationsEnabled) {
-                    entrance.snapTo(1f)
-                } else if (!returning) {
-                    entrance.animateTo(1f, tween(MorphMotion.duration(entrance.value, 1f), easing = MorphMotion.Easing))
-                }
-            }
-            val returnProgress = scope.transition.animateFloat(
-                transitionSpec = { tween(if (animationsEnabled) MorphMotion.DurationMillis else 0, easing = MorphMotion.Easing) },
-                label = "destination_morph_return",
-            ) { state ->
-                if (state == EnterExitState.PostExit && canReturn && animationsEnabled) 0f else 1f
-            }
-            val progress = remember(entrance, returnProgress, animationsEnabled) {
-                { if (animationsEnabled) entrance.value * returnProgress.value else 1f }
-            }
-            var trackingReturn by remember(origin.id) { mutableStateOf(false) }
-            var returnOrigin by remember(origin.id) { mutableStateOf<MorphOrigin?>(null) }
-            LaunchedEffect(returning, origin.id, canUseReturnOrigin) {
-                if (returning) {
-                    returnOrigin = if (canUseReturnOrigin) registry.anchors[origin.id] else null
-                    trackingReturn = true
-                    if (canUseReturnOrigin && returnOrigin == null) {
-                        returnOrigin = snapshotFlow { registry.anchors[origin.id] to progress() }
-                            .first { (anchor, value) -> anchor != null || value < 0.94f }.first
+            val drawnOrigin: MorphOrigin?
+            val progress: () -> Float
+            if (origin != null) {
+                val opening = registry.movingEntryId == entryId
+                // While seeking back, Navigation keeps the outgoing entry current until the gesture commits.
+                val canReturn = currentEntry == entryId || currentEntry == origin.owner
+                val returning = canReturn && scope.transition.targetState == EnterExitState.PostExit
+                val canUseReturnOrigin = registry.isReturnOriginAvailable(entryId)
+                val entrance = remember(origin.id) { Animatable(if (opening && animationsEnabled) 0f else 1f) }
+                LaunchedEffect(entrance, returning, animationsEnabled) {
+                    if (!animationsEnabled) {
+                        entrance.snapTo(1f)
+                    } else if (!returning) {
+                        entrance.animateTo(1f, tween(MorphMotion.duration(entrance.value, 1f), easing = MorphMotion.Easing))
                     }
-                } else if (trackingReturn) {
-                    snapshotFlow { progress() }.first { it >= 0.999f }
-                    trackingReturn = false
-                    returnOrigin = null
                 }
-            }
-            val attachedOrigin = when {
-                trackingReturn -> returnOrigin
-                returning -> if (canUseReturnOrigin) registry.anchors[origin.id] else null
-                else -> origin
-            }
-            val attachedPhoto = attachedOrigin?.photo
-            val drawnOrigin = if (imageDestination && attachedOrigin != null && attachedPhoto != null) {
-                val captured = origin.photo
-                val preview = attachedPhoto.painter ?: captured
-                    ?.takeIf { it.photoId == attachedPhoto.photoId && it.version == attachedPhoto.version }
-                    ?.painter
-                val resolved = attachedPhoto.copy(painter = preview)
-                attachedOrigin.copy(photo = resolved).takeIf {
-                    resolved.decodedSize != null && !resolved.usesRegionViewer
+                val returnProgress = scope.transition.animateFloat(
+                    transitionSpec = { tween(if (animationsEnabled) MorphMotion.DurationMillis else 0, easing = MorphMotion.Easing) },
+                    label = "destination_morph_return",
+                ) { state ->
+                    if (state == EnterExitState.PostExit && canReturn && animationsEnabled) 0f else 1f
                 }
-            } else attachedOrigin
-            val inMotion by remember(progress) { derivedStateOf { progress() < 1f } }
-            val hiddenAnchor = drawnOrigin?.id?.takeIf { inMotion && animationsEnabled }
-            DisposableEffect(registry, entryId, hiddenAnchor) {
-                if (hiddenAnchor != null) registry.hideOrigin(entryId, hiddenAnchor)
-                onDispose { registry.revealOrigin(entryId) }
+                progress = remember(entrance, returnProgress, animationsEnabled) {
+                    { if (animationsEnabled) entrance.value * returnProgress.value else 1f }
+                }
+                var trackingReturn by remember(origin.id) { mutableStateOf(false) }
+                var returnOrigin by remember(origin.id) { mutableStateOf<MorphOrigin?>(null) }
+                LaunchedEffect(returning, origin.id, canUseReturnOrigin) {
+                    if (returning) {
+                        returnOrigin = if (canUseReturnOrigin) registry.anchors[origin.id] else null
+                        trackingReturn = true
+                        if (canUseReturnOrigin && returnOrigin == null) {
+                            returnOrigin = snapshotFlow { registry.anchors[origin.id] to progress() }
+                                .first { (anchor, value) -> anchor != null || value < 0.94f }.first
+                        }
+                    } else if (trackingReturn) {
+                        snapshotFlow { progress() }.first { it >= 0.999f }
+                        trackingReturn = false
+                        returnOrigin = null
+                    }
+                }
+                val attachedOrigin = when {
+                    trackingReturn -> returnOrigin
+                    returning -> if (canUseReturnOrigin) registry.anchors[origin.id] else null
+                    else -> origin
+                }
+                val attachedPhoto = attachedOrigin?.photo
+                drawnOrigin = if (imageDestination && attachedOrigin != null && attachedPhoto != null) {
+                    val captured = origin.photo
+                    val preview = attachedPhoto.painter ?: captured
+                        ?.takeIf { it.photoId == attachedPhoto.photoId && it.version == attachedPhoto.version }
+                        ?.painter
+                    val resolved = attachedPhoto.copy(painter = preview)
+                    attachedOrigin.copy(photo = resolved).takeIf {
+                        resolved.decodedSize != null && !resolved.usesRegionViewer
+                    }
+                } else attachedOrigin
+                val inMotion by remember(progress) { derivedStateOf { progress() < 1f } }
+                val hiddenAnchor = drawnOrigin?.id?.takeIf { inMotion && animationsEnabled }
+                DisposableEffect(registry, entryId, hiddenAnchor) {
+                    if (hiddenAnchor != null) registry.hideOrigin(entryId, hiddenAnchor)
+                    onDispose { registry.revealOrigin(entryId) }
+                }
+            } else {
+                drawnOrigin = null
+                progress = { 1f }
             }
+            // Keep the same saveable-state scope when the origin is missing after recreation.
             MorphFrame(
                 origin = drawnOrigin,
                 progress = progress,
@@ -388,25 +426,63 @@ fun MorphOverlay(
     onClosed: () -> Unit = {},
     content: @Composable () -> Unit,
 ) {
+    RetainedMorphOverlay(
+        visible = visible,
+        source = source,
+        gestureProgress = gestureProgress,
+        onDismiss = onDismiss,
+        onClosed = onClosed,
+    ) { origin, progress ->
+        MorphFrame(
+            origin = origin,
+            progress = progress,
+            background = background,
+            modifier = modifier.zIndex(30f),
+            targetBounds = targetBounds,
+            targetCornerRadius = targetCornerRadius,
+            scrim = scrim,
+            imageDestination = imageDestination,
+            content = content,
+        )
+    }
+}
+
+@Composable
+internal fun RetainedMorphOverlay(
+    visible: Boolean,
+    source: MorphOrigin?,
+    gestureProgress: Float?,
+    onDismiss: () -> Unit,
+    onClosed: () -> Unit,
+    duration: Int = MorphMotion.DurationMillis,
+    easing: androidx.compose.animation.core.Easing = MorphMotion.Easing,
+    targetReady: Boolean = true,
+    content: @Composable (MorphOrigin?, () -> Float) -> Unit,
+) {
     val registry = LocalMorphRegistry.current
     val owner = LocalMorphOwner.current
     val overlayToken = remember { Any() }
     val animationsEnabled = LocalMorphAnimationsEnabled.current
-    val progress = remember { Animatable(0f) }
+    val progress = remember { Animatable(if (visible && !animationsEnabled) 1f else 0f) }
+    val readProgress = remember(progress) { { progress.value } }
     var origin by remember { mutableStateOf<MorphOrigin?>(null) }
     var retained by remember { mutableStateOf(false) }
     val latestClosed by rememberUpdatedState(onClosed)
+    val latestDismiss by rememberUpdatedState(onDismiss)
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     var backProgress by remember { mutableStateOf<Float?>(null) }
     val effectiveGestureProgress = gestureProgress ?: backProgress?.let { 1f - it }
-    LaunchedEffect(visible, effectiveGestureProgress, animationsEnabled) {
+    LaunchedEffect(visible, effectiveGestureProgress, animationsEnabled, targetReady) {
         if (visible && !retained) {
             val tappedOrigin = registry?.takePending(owner)
             origin = source ?: tappedOrigin
             retained = true
             registry?.let { it.modalDepth += 1 }
-            if (animationsEnabled) origin?.let { registry?.hideOrigin(overlayToken, it.id) }
+        }
+        if (visible && animationsEnabled) {
+            if (!targetReady) return@LaunchedEffect
+            origin?.let { registry?.hideOrigin(overlayToken, it.id) }
         }
         if (!visible) {
             keyboard?.hide()
@@ -418,8 +494,7 @@ fun MorphOverlay(
             progress.snapTo(effectiveGestureProgress.coerceIn(0f, 1f))
         } else {
             val target = if (visible) 1f else 0f
-            progress.animateTo(target,
-                tween(MorphMotion.duration(progress.value, target), easing = MorphMotion.Easing))
+            progress.animateTo(target, tween(MorphMotion.duration(progress.value, target, duration), easing = easing))
         }
         if (!visible && progress.value == 0f && retained) {
             retained = false
@@ -440,7 +515,7 @@ fun MorphOverlay(
         try {
             events.collect { backProgress = it.progress }
             backProgress = null
-            onDismiss()
+            latestDismiss()
         } catch (_: CancellationException) {
             backProgress = null
         }
@@ -448,17 +523,8 @@ fun MorphOverlay(
     if (retained || visible) {
         // A missing/offscreen source uses a small centered collapse instead of a stale position.
         val attached = origin?.let { registry?.anchors?.get(it.id) }
-        MorphFrame(
-            origin = if (!visible && registry != null) attached else origin,
-            progress = { progress.value },
-            background = background,
-            modifier = modifier.zIndex(30f),
-            targetBounds = targetBounds,
-            targetCornerRadius = targetCornerRadius,
-            scrim = scrim,
-            imageDestination = imageDestination,
-            content = content,
-        )
+        val displayedOrigin = if (!visible && registry != null) attached else origin ?: source
+        content(displayedOrigin, readProgress)
     }
 }
 

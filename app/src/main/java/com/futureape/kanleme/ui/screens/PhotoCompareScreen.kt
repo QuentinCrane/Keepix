@@ -3,6 +3,8 @@ package com.futureape.kanleme.ui.screens
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -63,19 +65,29 @@ fun PhotoCompareScreen(
             )
         } else {
             Text(stringResource(R.string.photo_compare_received, uris.size), style = MaterialTheme.typography.titleMedium)
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(if (uris.size <= 2) 1 else 2),
-                modifier = Modifier.fillMaxSize().padding(top = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                items(uris) { uri ->
-                    AsyncImage(
-                        model = uri,
-                        contentDescription = null,
-                        modifier = Modifier.clip(RoundedCornerShape(24.dp)),
-                        contentScale = ContentScale.Crop,
-                    )
+            BoxWithConstraints(Modifier.fillMaxSize().padding(top = 12.dp)) {
+                val columns = when {
+                    uris.size == 1 -> 1
+                    maxWidth >= 900.dp && uris.size == 3 -> 3
+                    maxWidth >= 560.dp || uris.size > 2 -> 2
+                    else -> 1
+                }
+                val rows = (uris.size + columns - 1) / columns
+                val tileHeight = ((maxHeight - 12.dp * (rows - 1)) / rows).coerceAtLeast(160.dp)
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns),
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(uris) { uri ->
+                        AsyncImage(
+                            model = uri,
+                            contentDescription = null,
+                            modifier = Modifier.height(tileHeight).clip(RoundedCornerShape(24.dp)),
+                            contentScale = ContentScale.Fit,
+                        )
+                    }
                 }
             }
         }

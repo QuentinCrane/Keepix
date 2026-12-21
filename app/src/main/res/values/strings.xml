@@ -226,9 +226,9 @@
     <string name="video_guide_player_title">中间视频区域</string>
     <string name="video_guide_player_body">单击播放或暂停，上下滑切换上一个或下一个视频。</string>
     <string name="video_guide_gesture_title">进阶手势</string>
-    <string name="video_guide_gesture_body">长按 2 倍速播放，松开恢复原速；左右滑快进或快退。</string>
+    <string name="video_guide_gesture_body">双击左侧后退 10 秒，双击右侧前进 10 秒。长按以 2 倍速播放，松开恢复原速。横向滑动可定位。</string>
     <string name="video_guide_actions_title">侧边操作栏</string>
-    <string name="video_guide_actions_body">保留、收藏、待删、分享和撤销集中在右侧一列，单手也能完成整理。</string>
+    <string name="video_guide_actions_body">右下方可收藏、待删和分享。点更多可回到上一条视频、切换声音或调整显示。</string>
     <string name="video_display_original">原比例</string>
     <string name="video_display_fullscreen">全屏</string>
     <string name="video_archive_label">指定归档</string>
@@ -241,21 +241,29 @@
     <string name="video_age_days_ago">%1$d 天前</string>
     <string name="video_age_months_ago">%1$d 个月前</string>
     <string name="video_age_years_ago">%1$d 年前</string>
-    <string name="video_action_hide">隐藏</string>
-    <string name="video_action_show">显示</string>
+    <string name="video_action_hide">隐藏辅助控件</string>
+    <string name="video_action_show">显示辅助控件</string>
     <string name="video_action_mute">静音</string>
-    <string name="video_action_sound">声音</string>
+    <string name="video_action_sound">开启声音</string>
+    <string name="video_action_more">更多</string>
 
     <string name="delete_mode_pending_confirm">待删确认</string>
     <string name="delete_mode_pending_confirm_desc">先放入待删列表，确认后再处理</string>
     <string name="delete_mode_system_trash">系统回收站</string>
     <string name="delete_mode_system_trash_desc">尝试移入系统回收站，不额外限制</string>
-    <string name="trash_review_subtitle">照片和视频分开处理；应用不会自动永久删除，建议按复核日期处理</string>
+    <string name="trash_review_subtitle">应用内项目可按建议日期复核，系统回收站项目由 Android 定期清理</string>
     <string name="trash_review_badge">建议复核</string>
     <string name="trash_review_days_left">建议复核前 %1$d 天</string>
     <string name="trash_review_due">已到复核日期</string>
     <string name="trash_review_due_on">建议复核：%1$s</string>
     <string name="trash_review_overdue">已到建议复核日期；仍不会自动删除</string>
+    <string name="trash_retention_mixed">包含 Android 系统回收站项目</string>
+    <string name="trash_retention_mixed_badge">按存放位置处理</string>
+    <string name="trash_system_label">系统回收站</string>
+    <string name="trash_system_retention_unknown">Android 会定期清理此项目</string>
+    <string name="trash_system_expiry_due">已到系统清理日期</string>
+    <string name="trash_system_expires_in">约 %1$d 天后由系统清理</string>
+    <string name="trash_system_expires_on">预计 %1$s 由 Android 清理</string>
     <string name="trash_photo_title">照片回收站</string>
     <string name="trash_video_title">视频回收站</string>
     <string name="trash_empty_title">回收站为空</string>
@@ -294,7 +302,6 @@
     <string name="video_display_mode_immersive_crop_short">裁切</string>
     <string name="video_display_mode_fit_screen_short">原比例</string>
     <string name="video_display_mode_fill_width_short">满宽</string>
-    <string name="video_display_mode_quick_action">切换显示方式，当前%1$s</string>
     <string name="haptic_level_off">关闭</string>
     <string name="haptic_level_light">轻微</string>
     <string name="haptic_level_medium">细腻</string>
@@ -654,7 +661,7 @@
     <string name="settings_swipe_sound_disabled">已关闭 · 可在下方选择音效</string>
     <string name="settings_sound_style">音效风格</string>
     <string name="settings_video_default_muted">打开视频默认静音</string>
-    <string name="settings_video_default_muted_desc">进入视频整理时默认静音，点侧边栏音量按钮可恢复声音</string>
+    <string name="settings_video_default_muted_desc">进入视频整理时默认静音，可在更多操作中开启声音</string>
     <string name="settings_video_display_ratio">视频显示比例</string>
     <string name="settings_quick_actions">整理快捷按钮</string>
     <string name="settings_quick_actions_enabled">照片页显示保留、收藏、待删</string>
@@ -728,6 +735,7 @@
     <string name="settings_help_content_title">使用帮助</string>
     <string name="settings_help_content_subtitle">按整理流程阅读即可，所有操作都围绕照片、视频、筛选和回收站展开。</string>
     <string-array name="settings_changelog_sections">
+        <item>v2.3.6 · 平板与分屏||平板上的照片、视频和我的共用侧边导航。|宽屏下可一边调整整理范围，一边查看照片卡片。整理照片时，操作按钮移到画面侧边。|设置支持左右分栏，日期选择器可并排显示年份和月份，收藏网格会根据窗口宽度调整列数。</item>
         <item>v2.3.5 · 进阶筛选与横屏播放||新增照片和视频多条件筛选，支持连续浏览、照片缩放和长图阅读。|新增文件夹随机播放，支持包含子文件夹和重新播放当前列表。|播放器支持手动横竖屏切换、播放手势与状态恢复。|升级时迁移已有收藏、回收站和整理记录。</item>
         <item>v2.3.3 · 今日整理贴纸与导出||首页恢复当年今日和今日整理两个入口，今日整理以贴纸弹窗展示当天小结。|今日整理贴纸可导出为图片并通过系统分享，不需要额外存储权限。</item>
         <item>v2.3.2 · 照片卡组动画与队列稳定性||优化照片拖动、飞出和补牌动画，减少闪烁和突然跳位。|修复长图、截图和宽图的比例展示，并稳定整理动作后的队列补充。</item>
@@ -773,4 +781,7 @@
         <item>8. 回收站与撤销||误操作后优先使用撤销。|待删内容可在回收站恢复或永久删除，永久删除前请确认。</item>
         <item>9. 常见问题||队列数量不是相册总数，因为整理页使用连续缓冲并自动补充。|图片不显示时刷新媒体库并检查排除规则。|深色模式对比度异常时切换主题后重新进入页面。</item>
     </string-array>
+    <string name="settings_organizer_preview_title">实时预览</string>
+    <string name="settings_organizer_preview_hint">点按组件可调整显示，也可使用下方开关。</string>
+    <string name="video_restore_action_rail">恢复视频操作栏</string>
 </resources>

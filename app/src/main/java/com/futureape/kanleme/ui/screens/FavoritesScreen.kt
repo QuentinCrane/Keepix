@@ -1,6 +1,9 @@
 package com.futureape.kanleme.ui.screens
 
+import com.futureape.kanleme.ui.components.LocalMorphOwner
+import com.futureape.kanleme.ui.components.LocalMorphRegistry
 import com.futureape.kanleme.ui.components.MorphOverlay
+import com.futureape.kanleme.ui.components.MorphPhoto
 import com.futureape.kanleme.ui.components.morphAnchor
 import com.futureape.kanleme.ui.util.photoDisplayAspectRatio
 
@@ -27,6 +30,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -81,6 +85,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -109,6 +114,7 @@ import com.futureape.kanleme.ui.util.isLowRamDevice
 import com.futureape.kanleme.ui.util.photoDisplayAspectRatio
 import com.futureape.kanleme.ui.util.photoImageRequest
 import com.futureape.kanleme.ui.util.photoContentUri
+import com.futureape.kanleme.ui.components.favoriteColumnOptions
 import com.futureape.kanleme.ui.components.LongImageViewer
 import com.futureape.kanleme.ui.components.isLongImageCandidate
 import com.futureape.kanleme.ui.util.photoThumbnailImageRequest
@@ -133,7 +139,7 @@ fun FavoritesScreen(viewModel: KanlemeViewModel, onBack: () -> Unit, onToday: ()
     val dayMemoryPhotos by viewModel.photoDayMemoryWindow.collectAsStateWithLifecycle()
     var previewPhoto by remember { mutableStateOf<PhotoEntity?>(null) }
     var previewVisible by remember { mutableStateOf(false) }
-    var photoColumnCount by rememberSaveable { mutableStateOf(3) }
+    var compactThumbnails by rememberSaveable { mutableStateOf(true) }
     var selectedType by rememberSaveable { mutableStateOf("photo") }
 
     Box(Modifier.fillMaxSize()) {
@@ -192,19 +198,24 @@ fun FavoritesScreen(viewModel: KanlemeViewModel, onBack: () -> Unit, onToday: ()
                             }
                         }
                     } else if (photos.isNotEmpty()) {
-                        Column(Modifier.fillMaxSize()) {
-                            FavoritePhotosHeader(
-                                photoCount = photos.size,
-                                columnCount = photoColumnCount,
-                                onColumnCountChange = { photoColumnCount = it },
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            FavoritePhotoMasonryGrid(
-                                photos = photos,
-                                columnCount = photoColumnCount,
-                                modifier = Modifier.weight(1f),
-                                onPhotoClick = { previewPhoto = it; previewVisible = true },
-                            )
+                        BoxWithConstraints(Modifier.fillMaxSize()) {
+                            val options = favoriteColumnOptions(maxWidth)
+                            val photoColumnCount = if (compactThumbnails) options.second else options.first
+                            Column(Modifier.fillMaxSize()) {
+                                FavoritePhotosHeader(
+                                    photoCount = photos.size,
+                                    columnCount = photoColumnCount,
+                                    options = options,
+                                    onColumnCountChange = { compactThumbnails = it == options.second },
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                FavoritePhotoMasonryGrid(
+                                    photos = photos,
+                                    columnCount = photoColumnCount,
+                                    modifier = Modifier.weight(1f),
+                                    onPhotoClick = { previewPhoto = it; previewVisible = true },
+                                )
+                            }
                         }
                     } else {
                         ProfileEmptyState(
@@ -220,7 +231,7 @@ fun FavoritesScreen(viewModel: KanlemeViewModel, onBack: () -> Unit, onToday: ()
             }
         }
 
-        previewPhoto?.let { photo ->
+        photos.firstOrNull { it.id == previewPhoto?.id }?.let { photo ->
             MorphOverlay(visible = previewVisible, imageDestination = true, onDismiss = { previewVisible = false },
                 onClosed = { previewPhoto = null }) {
             FavoritePhotoPreviewOverlay(
@@ -415,6 +426,7 @@ private fun FavoriteVideoTile(video: VideoEntity, modifier: Modifier) {
 
 @Composable
 private fun FavoritePhotosHeader(
+    options: Pair<Int, Int>,
     photoCount: Int,
     columnCount: Int,
     onColumnCountChange: (Int) -> Unit,
@@ -438,6 +450,7 @@ private fun FavoritePhotosHeader(
             )
         }
         FavoriteColumnSelector(
+            options = options,
             selectedColumnCount = columnCount,
             onSelected = onColumnCountChange,
         )
@@ -446,14 +459,12 @@ private fun FavoritePhotosHeader(
 
 @Composable
 private fun FavoriteColumnSelector(
+    options: Pair<Int, Int>,
     selectedColumnCount: Int,
     onSelected: (Int) -> Unit,
 ) {
     ProfileSegmentedControl(
-        options = listOf(
-            2 to stringResource(R.string.favorites_column_count, 2),
-            3 to stringResource(R.string.favorites_column_count, 3),
-        ).map { it.first.toString() to it.second },
+        options = options.toList().map { it.toString() to stringResource(R.string.favorites_column_count, it) },
         selectedValue = selectedColumnCount.toString(),
         onSelected = { onSelected(it.toIntOrNull() ?: selectedColumnCount) },
         modifier = Modifier.width(136.dp),
@@ -471,7 +482,7 @@ private fun FavoritePhotoMasonryGrid(
     val gridState = rememberLazyStaggeredGridState()
     FavoritePhotoPrefetch(photos = photos, gridState = gridState)
     LazyVerticalStaggeredGrid(
-        columns = StaggeredGridCells.Fixed(columnCount.coerceIn(2, 3)),
+        columns = StaggeredGridCells.Fixed(columnCount),
         state = gridState,
         modifier = modifier
             .fillMaxWidth(),
@@ -605,6 +616,8 @@ private fun FavoritePhotoPreviewOverlay(
     var motionSource by remember(photo.id) { mutableStateOf<MotionPhotoPlaybackSource.Ready?>(null) }
     var motionLoading by remember(photo.id) { mutableStateOf(false) }
     var showDayMemory by remember(photo.id) { mutableStateOf(false) }
+    val morphOwner = LocalMorphOwner.current
+    val morphRegistry = LocalMorphRegistry.current
 
     fun closeDayMemory() {
         showDayMemory = false
@@ -711,7 +724,7 @@ private fun FavoritePhotoPreviewOverlay(
                     )
                 } else {
                     FavoritePreviewAction(stringResource(R.string.favorites_view_gallery), Icons.Rounded.PhotoLibrary) {
-                        openPhotoInSystemGallery(context, photo)
+                        scope.launch { openPhotoInSystemGallery(context, photo) }
                     }
                 }
                 FavoritePreviewAction(stringResource(R.string.favorites_share), Icons.Rounded.Share) {
@@ -733,13 +746,13 @@ private fun FavoritePhotoPreviewOverlay(
             currentPhoto = photo,
             photos = dayMemoryPhotos.ifEmpty { listOf(photo) },
             entryProgress = 1f,
-            entryScale = 1f,
             entryActive = false,
+            morphSource = morphRegistry?.anchors?.get("$morphOwner/favorite-preview:" + photo.id),
             onDismiss = ::closeDayMemory,
             onClosed = onClearDayMemory,
             onOpen = { target ->
                 closeDayMemory()
-                openPhotoInSystemGallery(context, target)
+                scope.launch { openPhotoInSystemGallery(context, target) }
             },
             onDelete = onDayMemoryDelete,
             onUndo = onDayMemoryUndo,
@@ -758,6 +771,7 @@ private fun ZoomableFavoritePhoto(
     onLongPressMotion: () -> Unit = {},
 ) {
     var scale by remember(photo.id) { mutableStateOf(1f) }
+    var painter by remember(photo.uri, photo.updatedAt) { mutableStateOf<Painter?>(null) }
     var offset by remember(photo.id) { mutableStateOf(Offset.Zero) }
     var containerSize by remember(photo.id) { mutableStateOf(IntSize.Zero) }
 
@@ -819,8 +833,15 @@ private fun ZoomableFavoritePhoto(
                     scaleY = scale
                     translationX = offset.x
                     translationY = offset.y
-                },
+                }
+                .morphAnchor(
+                    id = "favorite-preview:" + photo.id,
+                    cornerRadius = 0.dp,
+                    imageAspectRatio = photoDisplayAspectRatio(photo),
+                    photo = MorphPhoto(photo.id, photo.updatedAt, painter.takeUnless { photo.isGif }, false),
+                ),
             contentScale = ContentScale.Fit,
+            onSuccess = { painter = it.painter },
         )
     }
 }

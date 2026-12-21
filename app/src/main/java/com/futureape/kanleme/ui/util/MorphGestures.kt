@@ -3,8 +3,11 @@ package com.futureape.kanleme.ui.util
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlin.math.max
+
+internal const val PINCH_COMMIT_PROGRESS = 0.40f
 
 /** A dead zone, latched ownership and release decision shared by opening and closing. */
 internal class PinchMotion(private val initialSpan: Float, touchSlop: Float, private val direction: Float) {
@@ -30,7 +33,7 @@ internal class PinchMotion(private val initialSpan: Float, touchSlop: Float, pri
         return progress
     }
 
-    fun shouldCommit() = owned && (progress >= 0.40f || (progress >= 0.12f && velocity > 1.25f))
+    fun shouldCommit() = owned && (progress >= PINCH_COMMIT_PROGRESS || (progress >= 0.12f && velocity > 1.25f))
 }
 
 internal fun Modifier.pinchMorph(
@@ -39,39 +42,51 @@ internal fun Modifier.pinchMorph(
     opening: Boolean,
     onProgress: (Float, Float) -> Unit,
     onFinish: (Boolean) -> Unit,
-    onAlternativeScale: ((Float) -> Unit)? = null,
+    onOppositeProgress: ((Float) -> Unit)? = null,
+    onOppositeFinish: ((Boolean) -> Unit)? = null,
 ): Modifier = if (!enabled) this else pointerInput(key) {
+    val direction = if (opening) -1f else 1f
     awaitEachGesture {
-        var motion: PinchMotion? = null
-        var pair: List<androidx.compose.ui.input.pointer.PointerId>? = null
+        var primary: PinchMotion? = null
+        var opposite: PinchMotion? = null
+        var ownedMotion: PinchMotion? = null
+        var pair: List<PointerId>? = null
         var initialSpan = 1f
-        while (true) {
-            val event = awaitPointerEvent(PointerEventPass.Initial)
-            val pressed = event.changes.filter { it.pressed }
-            val lockedPair = pair
-            if (lockedPair != null && lockedPair.any { id -> pressed.none { it.id == id } }) break
-            if (pressed.size < 2) {
-                if (pressed.isEmpty()) break
-                continue
+        var completed = false
+        try {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val pressed = event.changes.filter { it.pressed }
+                val lockedPair = pair
+                if (lockedPair != null && lockedPair.any { id -> pressed.none { it.id == id } }) break
+                if (pressed.size < 2) {
+                    if (pressed.isEmpty()) break
+                    continue
+                }
+                val trackedPair = pair ?: pressed.take(2).map { it.id }.also { pair = it }
+                val fingers = trackedPair.mapNotNull { id -> pressed.firstOrNull { it.id == id } }
+                if (fingers.size != 2) break
+                val span = (fingers[0].position - fingers[1].position).getDistance().coerceAtLeast(1f)
+                val primaryMotion = primary ?: PinchMotion(span, viewConfiguration.touchSlop, direction).also {
+                    primary = it
+                    initialSpan = span
+                    if (onOppositeFinish != null) opposite = PinchMotion(span, viewConfiguration.touchSlop, -direction)
+                }
+                val motion = ownedMotion ?: if ((span - initialSpan) * direction < 0f) opposite ?: primaryMotion else primaryMotion
+                val progress = motion.update(span, event.changes.maxOf { it.uptimeMillis })
+                if (motion.owned) {
+                    ownedMotion = motion
+                    event.changes.forEach { it.consume() }
+                    if (motion === primaryMotion) onProgress(progress, span / initialSpan)
+                    else onOppositeProgress?.invoke(progress)
+                }
             }
-            val trackedPair = pair ?: pressed.take(2).map { it.id }.also { pair = it }
-            val fingers = trackedPair.mapNotNull { id -> pressed.firstOrNull { it.id == id } }
-            if (fingers.size != 2) break
-            val span = (fingers[0].position - fingers[1].position).getDistance().coerceAtLeast(1f)
-            if (motion == null) {
-                initialSpan = span
-                motion = PinchMotion(span, viewConfiguration.touchSlop, if (opening) -1f else 1f)
-            }
-            val progress = motion.update(span, event.changes.maxOf { it.uptimeMillis })
-            if (!opening && span < initialSpan - viewConfiguration.touchSlop && onAlternativeScale != null) {
-                event.changes.forEach { it.consume() }
-                onAlternativeScale(span / initialSpan)
-            }
-            if (motion.owned) {
-                event.changes.forEach { it.consume() }
-                onProgress(progress, span / initialSpan)
+            completed = true
+        } finally {
+            ownedMotion?.let { motion ->
+                val commit = completed && motion.shouldCommit()
+                if (motion === primary) onFinish(commit) else onOppositeFinish?.invoke(commit)
             }
         }
-        motion?.takeIf { it.owned }?.let { onFinish(it.shouldCommit()) }
     }
 }

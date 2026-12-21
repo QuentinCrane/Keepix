@@ -27,6 +27,7 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.format.DateUtils
 import android.view.GestureDetector
 import android.view.MotionEvent
@@ -168,10 +169,12 @@ private fun VideoPlaylistViewer(
     var seekPreview by remember(queueKey) { mutableStateOf<Pair<Long, Long>?>(null) }
     var gestureHint by remember(queueKey) { mutableStateOf<String?>(null) }
     var gestureHintRevision by remember(queueKey) { mutableIntStateOf(0) }
+    var boosted by remember(queueKey) { mutableStateOf(false) }
     var speedMenuExpanded by remember(queueKey) { mutableStateOf(false) }
     var moreMenuExpanded by remember { mutableStateOf(false) }
     var showGestureHelp by remember { mutableStateOf(false) }
     val video = videos[currentIndex.coerceIn(videos.indices)]
+    val seekFeedback = rememberVideoSeekFeedback(video.uri)
 
     LaunchedEffect(gestureHintRevision) {
         if (gestureHint != null) {
@@ -201,7 +204,11 @@ private fun VideoPlaylistViewer(
                 .setPrioritizeTimeOverSizeThresholds(false)
                 .setBackBuffer(0, false)
                 .build()
-            player = ExoPlayer.Builder(context).setLoadControl(loadControl).build().also { instance ->
+            player = ExoPlayer.Builder(context)
+                .setLoadControl(loadControl)
+                .setSeekBackIncrementMs(VIDEO_SEEK_STEP_MS)
+                .setSeekForwardIncrementMs(VIDEO_SEEK_STEP_MS)
+                .build().also { instance ->
                 instance.setAudioAttributes(AudioAttributes.DEFAULT, true)
                 instance.setHandleAudioBecomingNoisy(true)
                 instance.volume = volume
@@ -236,7 +243,10 @@ private fun VideoPlaylistViewer(
                         }
                         val nextIndex = instance.currentMediaItemIndex
                         if (nextIndex in videos.indices) {
-                            if (currentIndex != nextIndex) position = 0L
+                            if (currentIndex != nextIndex) {
+                                playerView?.cancelActiveGesture()
+                                position = 0L
+                            }
                             currentIndex = nextIndex
                         }
                     }
@@ -247,7 +257,10 @@ private fun VideoPlaylistViewer(
                 instance.repeatMode = if (randomMode) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
                 instance.prepare()
             }
-            playerView?.player = player
+            playerView?.let { view ->
+                view.player = player
+                view.showController()
+            }
         }
         fun releasePlayer() {
             playerView?.cancelActiveGesture()
@@ -319,8 +332,8 @@ private fun VideoPlaylistViewer(
             gestureHintRevision += 1
         }
         val onTemporaryFastPlaybackChange: (Boolean) -> Unit = { active ->
-            player?.setPlaybackSpeed(if (active) 2f else speed)
-            if (active) showGestureHint(resources.getString(R.string.advanced_gesture_hold_speed))
+            boosted = active
+            if (active) seekFeedback.clear()
         }
         val onSeekPreviewChange: (Long?, Long) -> Unit = { previewPosition, duration ->
             seekPreview = previewPosition?.let { it to duration }
@@ -374,6 +387,7 @@ private fun VideoPlaylistViewer(
                         GesturePlayerView(viewContext).apply {
                             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                             useController = true
+                            controllerShowTimeoutMs = 0
                             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                             setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                             setKeepContentOnPlayerReset(true)
@@ -386,33 +400,26 @@ private fun VideoPlaylistViewer(
                             setShowRewindButton(true)
                             setShowFastForwardButton(true)
                             keepScreenOn = playing
-                            onGestureHint = showGestureHint
-                            onBrightnessGesture = { value ->
-                                localBrightness = value
-                                brightnessOverridden = true
-                                dialogWindow?.let { window ->
-                                    window.attributes = window.attributes.apply { screenBrightness = value }
-                                }
-                                showGestureHint(viewContext.getString(R.string.advanced_gesture_brightness, (value * 100).roundToInt()))
-                            }
-                            onVolumeGesture = { value ->
-                                volume = value
-                                if (value > 0.01f) lastAudibleVolume = value
-                                player?.volume = value
-                                showGestureHint(viewContext.getString(R.string.advanced_gesture_volume, (value * 100).roundToInt()))
-                            }
-                            this.onTemporaryFastPlaybackChange = onTemporaryFastPlaybackChange
-                            this.onSeekPreviewChange = onSeekPreviewChange
-                            brightness = localBrightness
                             playerView = this
                             this.player = activePlayer
+                            if (activePlayer != null) showController()
                         }
                     },
                     update = { view ->
                         if (playerView !== view) playerView = view
-                        view.player = player
+                        if (view.player !== player) {
+                            view.player = player
+                            if (player != null) view.showController()
+                        }
                         view.keepScreenOn = playing
-                        view.onGestureHint = showGestureHint
+                        view.onGestureHint = { hint ->
+                            seekFeedback.clear()
+                            showGestureHint(hint)
+                        }
+                        view.onSeekStep = { delta ->
+                            gestureHint = null
+                            seekFeedback.show(delta)
+                        }
                         view.onTemporaryFastPlaybackChange = onTemporaryFastPlaybackChange
                         view.onSeekPreviewChange = onSeekPreviewChange
                         view.brightness = localBrightness
@@ -437,7 +444,7 @@ private fun VideoPlaylistViewer(
                         if (playerView === it) playerView = null
                     },
                 )
-                gestureHint?.let { hint ->
+                gestureHint?.takeUnless { boosted || seekPreview != null }?.let { hint ->
                     androidx.compose.material3.Surface(
                         modifier = Modifier.align(Alignment.Center),
                         shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
@@ -466,6 +473,7 @@ private fun VideoPlaylistViewer(
                         )
                     }
                 }
+                VideoGestureFeedback(boosted, if (seekPreview == null) seekFeedback.delta else 0L)
                 if (playbackFailed) {
                     Column(Modifier.background(Color.Black.copy(alpha = 0.9f)).padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -542,179 +550,184 @@ private tailrec fun Context.videoViewerActivity(): Activity? = when (this) {
     else -> null
 }
 
-/** Keeps normal PlayerView controls intact while adding local player gestures. */
+@androidx.annotation.OptIn(UnstableApi::class)
 private class GesturePlayerView(context: Context) : PlayerView(context) {
     var onGestureHint: (String) -> Unit = {}
+    var onSeekStep: (Long) -> Unit = {}
     var onBrightnessGesture: (Float) -> Unit = {}
     var onVolumeGesture: (Float) -> Unit = {}
     var onTemporaryFastPlaybackChange: (Boolean) -> Unit = {}
     var onSeekPreviewChange: (Long?, Long) -> Unit = { _, _ -> }
     var brightness: Float = 0.5f
 
-    private enum class GestureSide { NONE, SEEK, BRIGHTNESS, VOLUME }
+    private enum class Drag { SEEK, BRIGHTNESS, VOLUME }
+
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
-    private var side = GestureSide.NONE
-    private var gestureStarted = false
+    private val controlBounds = android.graphics.Rect()
+    private val surfaceOrigin = android.graphics.Point()
+    private var routedToControls = false
+    private var surfaceTouch = false
+    private var drag: Drag? = null
     private var startY = 0f
     private var startX = 0f
-    private var startValue = 0f
+    private var startBrightness = 0f
+    private var startVolume = 0f
     private var seekStartPosition = 0L
     private var seekDuration = 0L
     private var seekTargetPosition = 0L
-    private var temporaryFastPlayback = false
+    private var boostedPlayer: Player? = null
+    private var previousPlaybackSpeed = 1f
 
     private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(event: MotionEvent): Boolean = true
 
+        override fun onSingleTapConfirmed(event: MotionEvent): Boolean {
+            performClick()
+            return true
+        }
+
         override fun onDoubleTap(event: MotionEvent): Boolean {
-            if (event.y >= height * 0.78f) return false
             val activePlayer = player ?: return false
-            when {
-                event.x < width / 3f -> {
-                    activePlayer.seekTo((activePlayer.currentPosition - 10_000L).coerceAtLeast(0L))
-                    onGestureHint(context.getString(R.string.advanced_gesture_seek_back, 10))
-                }
-                event.x > width * 2f / 3f -> {
-                    val duration = activePlayer.duration
-                    val target = activePlayer.currentPosition + 10_000L
-                    activePlayer.seekTo(if (duration > 0L) target.coerceAtMost(duration) else target)
-                    onGestureHint(context.getString(R.string.advanced_gesture_seek_forward, 10))
-                }
-                activePlayer.isPlaying -> {
-                    activePlayer.pause()
-                    onGestureHint(context.getString(R.string.advanced_gesture_paused))
-                }
-                else -> {
-                    activePlayer.play()
-                    onGestureHint(context.getString(R.string.advanced_gesture_playing))
-                }
+            val delta = videoDoubleTapSeek(event.x, width.toFloat())
+            if (delta != 0L) {
+                onSeekStep(activePlayer.seekVideoBy(delta))
+            } else if (activePlayer.playbackState == Player.STATE_ENDED) {
+                activePlayer.seekToDefaultPosition()
+                activePlayer.play()
+            } else if (activePlayer.playWhenReady) {
+                activePlayer.pause()
+            } else {
+                activePlayer.play()
             }
             return true
         }
 
         override fun onLongPress(event: MotionEvent) {
-            if (side != GestureSide.SEEK || event.y >= height * 0.78f || player == null) return
-            if (!temporaryFastPlayback) {
-                temporaryFastPlayback = true
-                onTemporaryFastPlaybackChange(true)
-            }
+            val activePlayer = player ?: return
+            if (!surfaceTouch || drag != null || !activePlayer.canBoostPlayback()) return
+            previousPlaybackSpeed = activePlayer.playbackParameters.speed
+            boostedPlayer = activePlayer
+            activePlayer.setPlaybackSpeed(VIDEO_HOLD_SPEED)
+            onTemporaryFastPlaybackChange(true)
         }
     })
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        gestureDetector.onTouchEvent(event)
-        if (gestureStarted) {
-            if (event.actionMasked == MotionEvent.ACTION_MOVE) {
-                if (side == GestureSide.SEEK) updateSeekGesture(event) else updateGesture(event)
-            }
-            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
-                if (side == GestureSide.SEEK) {
-                    val commit = event.actionMasked == MotionEvent.ACTION_UP
-                    if (commit) updateSeekGesture(event)
-                    finishSeekGesture(commit)
-                }
-                cancelTemporaryFastPlayback()
-                gestureStarted = false
-                side = GestureSide.NONE
-            }
-            return true
-        }
-
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            routedToControls = hitsControl(event)
+            if (routedToControls) {
+                cancelActiveGesture()
+            } else {
+                surfaceTouch = true
                 startX = event.x
                 startY = event.y
-                side = when {
-                    event.y >= height * 0.78f -> GestureSide.NONE
-                    event.x < width * 0.22f -> GestureSide.BRIGHTNESS
-                    event.x > width * 0.78f -> GestureSide.VOLUME
-                    else -> GestureSide.SEEK
-                }
-                startValue = when (side) {
-                    GestureSide.BRIGHTNESS -> brightness
-                    GestureSide.VOLUME -> player?.volume ?: 1f
-                    GestureSide.NONE, GestureSide.SEEK -> 0f
-                }
+                startBrightness = brightness
+                startVolume = player?.volume ?: 1f
                 seekStartPosition = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
                 seekDuration = player?.duration?.takeIf { it > 0L } ?: 0L
                 seekTargetPosition = seekStartPosition
             }
+        }
+        if (routedToControls) return super.dispatchTouchEvent(event)
+        if (!surfaceTouch) return true
+
+        when (event.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
-                if (temporaryFastPlayback &&
-                    (abs(event.x - startX) > touchSlop || abs(event.y - startY) > touchSlop)) {
-                    cancelTemporaryFastPlayback()
-                }
-                val deltaY = startY - event.y
-                val deltaX = event.x - startX
-                val startsVerticalGesture = (side == GestureSide.BRIGHTNESS || side == GestureSide.VOLUME) &&
-                    abs(deltaY) > touchSlop && abs(deltaY) > abs(deltaX) * 1.15f
-                val startsSeekGesture = side == GestureSide.SEEK && seekDuration > 0L &&
-                    abs(deltaX) > touchSlop && abs(deltaX) > abs(deltaY) * 1.15f
-                if (startsVerticalGesture || startsSeekGesture) {
-                    gestureStarted = true
-                    MotionEvent.obtain(event).also { cancel ->
-                        cancel.action = MotionEvent.ACTION_CANCEL
-                        super.dispatchTouchEvent(cancel)
-                        cancel.recycle()
+                if (boostedPlayer == null) {
+                    val dx = event.x - startX
+                    val dy = startY - event.y
+                    if (drag == null) {
+                        drag = when {
+                            seekDuration > 0L && abs(dx) > touchSlop && abs(dx) > abs(dy) * 1.15f -> Drag.SEEK
+                            abs(dy) > touchSlop && abs(dy) > abs(dx) * 1.15f -> when {
+                                startX < width / 3f -> Drag.BRIGHTNESS
+                                startX > width * 2f / 3f -> Drag.VOLUME
+                                else -> null
+                            }
+                            else -> null
+                        }
+                        if (drag != null) cancelDetector()
                     }
-                    if (side == GestureSide.SEEK) updateSeekGesture(event) else updateGesture(event)
-                    return true
+                    if (drag == null) gestureDetector.onTouchEvent(event) else updateDrag(dx, dy)
                 }
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                cancelTemporaryFastPlayback()
-                side = GestureSide.NONE
+            MotionEvent.ACTION_UP -> {
+                if (drag == Drag.SEEK) {
+                    updateDrag(event.x - startX, startY - event.y)
+                    player?.seekTo(seekTargetPosition)
+                    onSeekPreviewChange(null, seekDuration)
+                    onGestureHint(context.getString(
+                        R.string.advanced_gesture_seek_target,
+                        DateUtils.formatElapsedTime(seekTargetPosition / 1_000L),
+                    ))
+                } else if (drag == null) {
+                    gestureDetector.onTouchEvent(event)
+                }
+                stopBoost()
+                surfaceTouch = false
+                drag = null
             }
+            MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> cancelActiveGesture()
+            else -> gestureDetector.onTouchEvent(event)
         }
-        return super.dispatchTouchEvent(event)
+        return true
     }
 
-    private fun updateGesture(event: MotionEvent) {
-        val amount = ((startY - event.y) / height.coerceAtLeast(1) * 1.6f)
-        val value = (startValue + amount).coerceIn(0f, 1f)
-        when (side) {
-            GestureSide.BRIGHTNESS -> {
-                brightness = value
-                onBrightnessGesture(value)
+    private fun hitsControl(event: MotionEvent): Boolean {
+        val controls = findViewById<View>(androidx.media3.ui.R.id.exo_controller) ?: return false
+        if (!getGlobalVisibleRect(controlBounds, surfaceOrigin)) return false
+        val x = event.x.toInt() + surfaceOrigin.x
+        val y = event.y.toInt() + surfaceOrigin.y
+        fun containsControl(view: View): Boolean {
+            if (view.visibility != View.VISIBLE || view.alpha < 0.05f) return false
+            val interactive = view.id == androidx.media3.ui.R.id.exo_bottom_bar ||
+                view.id == androidx.media3.ui.R.id.exo_progress || (view !is ViewGroup && view.isClickable)
+            if (interactive && view.getGlobalVisibleRect(controlBounds) &&
+                controlBounds.contains(x, y)
+            ) return true
+            return view is ViewGroup && (0 until view.childCount).any { containsControl(view.getChildAt(it)) }
+        }
+        return containsControl(controls)
+    }
+
+    private fun updateDrag(dx: Float, dy: Float) {
+        val vertical = dy / height.coerceAtLeast(1) * 1.6f
+        when (drag) {
+            Drag.SEEK -> {
+                val delta = (dx / width.coerceAtLeast(1) * seekDuration).toLong()
+                seekTargetPosition = (seekStartPosition + delta).coerceIn(0L, seekDuration)
+                onSeekPreviewChange(seekTargetPosition, seekDuration)
             }
-            GestureSide.VOLUME -> {
-                player?.volume = value
-                onVolumeGesture(value)
-            }
-            GestureSide.NONE, GestureSide.SEEK -> Unit
+            Drag.BRIGHTNESS -> onBrightnessGesture((startBrightness + vertical).coerceIn(0f, 1f))
+            Drag.VOLUME -> onVolumeGesture((startVolume + vertical).coerceIn(0f, 1f))
+            null -> Unit
         }
     }
 
-    private fun updateSeekGesture(event: MotionEvent) {
-        if (seekDuration <= 0L) return
-        val fraction = (event.x - startX) / width.coerceAtLeast(1).toFloat()
-        val delta = (fraction * seekDuration).toLong()
-        seekTargetPosition = (seekStartPosition + delta).coerceIn(0L, seekDuration)
-        onSeekPreviewChange(seekTargetPosition, seekDuration)
-    }
-
-    private fun finishSeekGesture(commit: Boolean) {
-        if (commit && seekDuration > 0L) {
-            player?.seekTo(seekTargetPosition)
-            onGestureHint(context.getString(
-                R.string.advanced_gesture_seek_target,
-                DateUtils.formatElapsedTime(seekTargetPosition / 1_000L),
-            ))
-        }
-        onSeekPreviewChange(null, seekDuration)
-        seekDuration = 0L
-    }
-
-    fun cancelTemporaryFastPlayback() {
-        if (!temporaryFastPlayback) return
-        temporaryFastPlayback = false
+    private fun stopBoost() {
+        val activePlayer = boostedPlayer ?: return
+        boostedPlayer = null
+        activePlayer.setPlaybackSpeed(previousPlaybackSpeed)
         onTemporaryFastPlaybackChange(false)
     }
 
+    private fun cancelDetector() {
+        val now = SystemClock.uptimeMillis()
+        val event = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+        gestureDetector.onTouchEvent(event)
+        event.recycle()
+    }
+
     fun cancelActiveGesture() {
-        if (gestureStarted && side == GestureSide.SEEK) finishSeekGesture(commit = false)
-        gestureStarted = false
-        side = GestureSide.NONE
-        cancelTemporaryFastPlayback()
+        cancelDetector()
+        if (drag == Drag.SEEK) onSeekPreviewChange(null, seekDuration)
+        surfaceTouch = false
+        drag = null
+        stopBoost()
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (!hasWindowFocus) cancelActiveGesture()
     }
 }

@@ -44,112 +44,76 @@ class SimilarPhotoAnalyzer @Inject constructor(
         now: Long = System.currentTimeMillis(),
     ): Result {
         val byId = photos.associateBy { it.id }
-        val fps = fingerprints.distinctBy { it.photoId }.filter { it.photoId in byId }
-        val fpById = fps.associateBy { it.photoId }
+        val ranked = fingerprints.distinctBy { it.photoId }.filter { it.photoId in byId }
+            .sortedWith(compareByDescending<PhotoFingerprintEntity> { it.qualityScore }
+                .thenByDescending {
+                    val photo = byId.getValue(it.photoId)
+                    photo.width.toLong() * photo.height
+                }.thenBy { it.photoId })
+        val fpById = ranked.associateBy { it.photoId }
+        val colors = ranked.associate { it.photoId to parseRgb(it.colorHistogram) }
+        val bucketIndex = buildCandidateBuckets(ranked)
         val groups = mutableListOf<SimilarGroupEntity>()
         val members = mutableListOf<SimilarGroupPhotoEntity>()
         val used = mutableSetOf<Long>()
 
-        fun addGroup(type: String, ids: List<Long>, similarity: Double) {
-            val unique = ids.distinct().filter { byId[it] != null }
-            if (unique.size < 2) return
-            val candidates = unique.mapNotNull { id -> fpById[id] }
-            val best = candidates.maxByOrNull { it.qualityScore }?.photoId ?: unique.first()
-            val groupId = "$type-${UUID.nameUUIDFromBytes(unique.sorted().joinToString("|").toByteArray())}"
+        // Compare each member against the recommended image, so temporal adjacency or
+        // a shared screenshot resolution never forms a group on its own.
+        ranked.forEach { anchor ->
+            if (anchor.photoId in used) return@forEach
+            val first = byId.getValue(anchor.photoId)
+            val matches = hashBucketKeys(anchor).asSequence()
+                .flatMap { key -> bucketIndex[key].orEmpty().asSequence() }
+                .filter { it != anchor.photoId && it !in used }
+                .distinct()
+                .take(360)
+                .mapNotNull { id ->
+                    val other = fpById.getValue(id)
+                    val second = byId.getValue(id)
+                    if (!similarAspectRatio(first, second)) return@mapNotNull null
+                    val p = hamming(anchor.pHash, other.pHash)
+                    val d = hamming(anchor.dHash, other.dHash)
+                    val a = hamming(anchor.aHash, other.aHash)
+                    val color = colorDistance(colors[anchor.photoId], colors[id])
+                    val close = p <= 10 && d <= 12 && color <= 94
+                    val comparable = p <= 16 && d <= 10 && a <= 14 && color <= 70
+                    if (close || comparable) id to (1.0 - (p + d + a) / 192.0) else null
+                }.toList()
+            if (matches.isEmpty()) return@forEach
+
+            val ids = listOf(anchor.photoId) + matches.map { it.first }
+            val groupPhotos = ids.map(byId::getValue)
+            val earliest = groupPhotos.minOf { it.dateTaken }
+            val latest = groupPhotos.maxOf { it.dateTaken }
+            val type = when {
+                groupPhotos.all { it.isScreenshot } -> "similar_screenshot"
+                earliest > 0L && latest - earliest <= 6_000L &&
+                    groupPhotos.all { it.folderPath == first.folderPath } -> "similar_burst"
+                else -> "similar"
+            }
+            val groupId = "$type-${UUID.nameUUIDFromBytes(ids.sorted().joinToString("|").toByteArray())}"
             groups += SimilarGroupEntity(
                 id = groupId,
-                bestPhotoId = best,
+                bestPhotoId = anchor.photoId,
                 type = type,
-                averageSimilarity = similarity.coerceIn(0.0, 1.0),
+                averageSimilarity = matches.map { it.second }.average(),
                 createdAt = now,
                 updatedAt = now,
             )
-            members += unique.map { id ->
-                SimilarGroupPhotoEntity(
-                    groupId = groupId,
-                    photoId = id,
-                    similarity = if (id == best) 1.0 else similarity.coerceIn(0.0, 1.0),
-                    isBest = id == best,
-                )
+            members += SimilarGroupPhotoEntity(groupId, anchor.photoId, similarity = 1.0, isBest = true)
+            matches.forEach { (id, score) ->
+                members += SimilarGroupPhotoEntity(groupId, id, similarity = score)
             }
-            used += unique
+            used += ids
         }
 
-        // Burst groups: same folder, shot within a short interval.
-        photos.sortedBy { it.dateTaken }.groupBy { it.folderPath }.values.forEach { list ->
-            var bucket = mutableListOf<PhotoEntity>()
-            list.forEach { photo ->
-                if (bucket.isEmpty() || abs(photo.dateTaken - bucket.last().dateTaken) <= 6_000L) {
-                    bucket += photo
-                } else {
-                    if (bucket.size >= 3) addGroup("burst", bucket.map { it.id }, 0.92)
-                    bucket = mutableListOf(photo)
-                }
-            }
-            if (bucket.size >= 3) addGroup("burst", bucket.map { it.id }, 0.92)
-        }
+        return Result(emptyList(), groups, members)
+    }
 
-        // Screenshot groups: same resolution and folder.
-        photos.filter { it.isScreenshot }.groupBy { "${it.width}x${it.height}:${it.folderPath}" }.values
-            .filter { it.size >= 2 }
-            .take(80)
-            .forEach { addGroup("screenshot", it.map { p -> p.id }, 0.88) }
-
-        // Blur list: group a few blurry photos together to provide a single cleanup entry.
-        fps.filter { it.sharpness < 0.055 }.sortedBy { it.sharpness }.chunked(6).filter { it.size >= 2 }.forEach {
-            addGroup("blur", it.map { fp -> fp.photoId }, 0.70)
-        }
-
-        // Perceptual hash grouping. Keep this bounded so a large library does not get stuck in O(n²) comparisons.
-        val remaining = fps.filterNot { it.photoId in used }.sortedByDescending { it.qualityScore }
-        val bucketIndex = buildCandidateBuckets(remaining)
-        val consumed = mutableSetOf<Long>()
-        remaining.forEach { anchor ->
-            if (anchor.photoId in consumed) return@forEach
-            val candidateIds = hashBucketKeys(anchor)
-                .flatMap { key -> bucketIndex[key].orEmpty() }
-                .asSequence()
-                .filter { it != anchor.photoId && it !in consumed }
-                .distinct()
-                .take(360)
-                .toList()
-            if (candidateIds.isEmpty()) return@forEach
-            val near = mutableListOf(anchor)
-            candidateIds.forEach { candidateId ->
-                val other = fpById[candidateId] ?: return@forEach
-                val pDistance = hamming(anchor.pHash, other.pHash)
-                val dDistance = hamming(anchor.dHash, other.dHash)
-                val aDistance = hamming(anchor.aHash, other.aHash)
-                val colorDistance = colorDistance(anchor.colorHistogram, other.colorHistogram) ?: 0
-                val sameSizeAndContext = byId[anchor.photoId]?.let { a ->
-                    byId[other.photoId]?.let { b ->
-                        a.width == b.width &&
-                            a.height == b.height &&
-                            abs(a.size - b.size) < 128 * 1024 &&
-                            a.folderPath == b.folderPath &&
-                            abs(a.dateTaken - b.dateTaken) < 2L * 60L * 60L * 1000L
-                    }
-                } == true
-                val strictNear = pDistance <= 9 && dDistance <= 10
-                val perceptualNear = pDistance <= 15 && dDistance <= 14 && colorDistance <= 72
-                val gradientNear = dDistance <= 8 && aDistance <= 12 && colorDistance <= 64
-                if (strictNear || perceptualNear || gradientNear || (sameSizeAndContext && (pDistance <= 20 || dDistance <= 18))) {
-                    near += other
-                }
-            }
-            if (near.size >= 2) {
-                val avgDistance = near.drop(1).map { minOf(hamming(anchor.pHash, it.pHash), hamming(anchor.dHash, it.dHash), hamming(anchor.aHash, it.aHash)) }
-                    .average()
-                    .takeIf { !it.isNaN() } ?: 0.0
-                val similarity = 1.0 - (avgDistance / 64.0)
-                val anchorSize = byId[anchor.photoId]?.size
-                val type = if (near.drop(1).any { fp -> byId[fp.photoId]?.size == anchorSize }) "duplicate" else "similar"
-                addGroup(type, near.map { it.photoId }, similarity)
-                consumed += near.map { it.photoId }
-            }
-        }
-
-        return Result(emptyList(), groups.distinctBy { it.id }, members.distinctBy { it.groupId to it.photoId })
+    private fun similarAspectRatio(first: PhotoEntity, second: PhotoEntity): Boolean {
+        val left = first.width.toLong() * second.height
+        val right = second.width.toLong() * first.height
+        return left > 0L && right > 0L && abs(left - right) <= maxOf(left, right) * 0.12
     }
 
     private fun fingerprint(photo: PhotoEntity, now: Long): PhotoFingerprintEntity? {
@@ -294,9 +258,8 @@ class SimilarPhotoAnalyzer @Inject constructor(
         return hash
     }
 
-    private fun colorDistance(a: String, b: String): Int? {
-        val first = parseRgb(a) ?: return null
-        val second = parseRgb(b) ?: return null
+    private fun colorDistance(first: IntArray?, second: IntArray?): Int {
+        if (first == null || second == null) return Int.MAX_VALUE
         return abs(first[0] - second[0]) + abs(first[1] - second[1]) + abs(first[2] - second[2])
     }
 

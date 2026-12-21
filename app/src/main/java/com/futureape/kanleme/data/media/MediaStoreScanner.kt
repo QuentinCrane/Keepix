@@ -21,17 +21,26 @@ class MediaStoreScanner @Inject constructor(
     private val resolver: ContentResolver,
     @ApplicationContext private val context: Context,
 ) {
-    fun currentSyncSnapshot(): MediaStoreSyncSnapshot = MediaStoreSyncSnapshot(
-        volumeName = MediaStore.VOLUME_EXTERNAL,
-        mediaStoreVersion = MediaStore.getVersion(context),
-        generation = MediaStore.getGeneration(context, MediaStore.VOLUME_EXTERNAL),
-    )
+    fun currentAccess(): MediaAccessState = MediaAccessSnapshot.current(context)
+
+    fun currentIdentityEpochs(): Map<String, String?> =
+        MediaStore.getExternalVolumeNames(context).associateWith { volume ->
+            runCatching { MediaStore.getVersion(context, volume) }.getOrNull()
+        }
+
+    fun currentSyncSnapshot(epochs: Map<String, String?>): MediaStoreSyncSnapshot? {
+        // Generation numbers are comparable only on the same specific volume.
+        val entry = epochs.entries.singleOrNull() ?: return null
+        val epoch = entry.value ?: return null
+        return MediaStoreSyncSnapshot(entry.key, epoch, MediaStore.getGeneration(context, entry.key))
+    }
 
     fun scanImages(
         limit: Int? = null,
         afterGeneration: Long? = null,
         throughGeneration: Long? = null,
         itemUri: String? = null,
+        epochs: Map<String, String?> = currentIdentityEpochs(),
     ): List<PhotoEntity> {
         val collection = itemUri?.let(Uri::parse) ?: MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         val projection = arrayOf(
@@ -47,6 +56,7 @@ class MediaStoreScanner @Inject constructor(
             MediaStore.Images.Media.HEIGHT,
             MediaStore.Images.Media.ORIENTATION,
             MediaStore.MediaColumns.VOLUME_NAME,
+            MediaStore.MediaColumns.GENERATION_ADDED,
         )
         val result = mutableListOf<PhotoEntity>()
         queryMedia(
@@ -58,16 +68,14 @@ class MediaStoreScanner @Inject constructor(
             afterGeneration = afterGeneration,
             throughGeneration = throughGeneration,
             mediaLabel = context.getString(R.string.media_label_photo),
-        )?.use { cursor ->
+        ).use { cursor ->
             val idCol = cursor.require(MediaStore.Images.Media._ID)
             while (cursor.moveToNext() && (limit == null || limit <= 0 || result.size < limit)) {
                 val id = cursor.getLong(idCol)
                 val relativePath = cursor.string(MediaStore.Images.Media.RELATIVE_PATH)
                 val displayName = cursor.string(MediaStore.Images.Media.DISPLAY_NAME)?.ifBlank { "IMG_" + id } ?: "IMG_" + id
-                val uriObject = if (itemUri == null) ContentUris.withAppendedId(collection, id) else
-                    ContentUris.withAppendedId(MediaStore.Images.Media.getContentUri(
-                        cursor.string(MediaStore.MediaColumns.VOLUME_NAME) ?: collection.pathSegments.first()), id)
-                val uri = uriObject.toString()
+                val volume = cursor.string(MediaStore.MediaColumns.VOLUME_NAME) ?: collection.pathSegments.first()
+                val uri = ContentUris.withAppendedId(MediaStore.Images.Media.getContentUri(volume), id).toString()
                 val mimeType = cursor.string(MediaStore.Images.Media.MIME_TYPE) ?: "image/*"
                 val size = cursor.long(MediaStore.Images.Media.SIZE)
                 val folderName = relativePath?.trimEnd('/')?.substringAfterLast('/')?.ifBlank { context.getString(R.string.media_default_album) } ?: context.getString(R.string.media_default_album)
@@ -112,6 +120,8 @@ class MediaStoreScanner @Inject constructor(
                     motionPhotoNeedsDetection = needsMotionDetection,
                     isRaw = isRaw(displayName),
                     isLongImage = isLongImage(width, height),
+                    identityEpoch = epochs[volume],
+                    generationAdded = cursor.long(MediaStore.MediaColumns.GENERATION_ADDED).takeIf { it > 0 },
                 )
             }
         }
@@ -123,6 +133,7 @@ class MediaStoreScanner @Inject constructor(
         afterGeneration: Long? = null,
         throughGeneration: Long? = null,
         itemUri: String? = null,
+        epochs: Map<String, String?> = currentIdentityEpochs(),
     ): List<VideoEntity> {
         val collection = itemUri?.let(Uri::parse) ?: MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         val projection = arrayOf(
@@ -138,6 +149,7 @@ class MediaStoreScanner @Inject constructor(
             MediaStore.Video.Media.WIDTH,
             MediaStore.Video.Media.HEIGHT,
             MediaStore.MediaColumns.VOLUME_NAME,
+            MediaStore.MediaColumns.GENERATION_ADDED,
         )
         val result = mutableListOf<VideoEntity>()
         queryMedia(
@@ -149,7 +161,7 @@ class MediaStoreScanner @Inject constructor(
             afterGeneration = afterGeneration,
             throughGeneration = throughGeneration,
             mediaLabel = context.getString(R.string.media_label_video),
-        )?.use { cursor ->
+        ).use { cursor ->
             val idCol = cursor.require(MediaStore.Video.Media._ID)
             while (cursor.moveToNext() && (limit == null || limit <= 0 || result.size < limit)) {
                 val id = cursor.getLong(idCol)
@@ -161,12 +173,11 @@ class MediaStoreScanner @Inject constructor(
                     ?: dateAddedSeconds.takeIf { it > 0 }?.times(1000)
                     ?: cursor.long(MediaStore.Video.Media.DATE_MODIFIED).takeIf { it > 0 }?.times(1000)
                     ?: 0L
+                val volume = cursor.string(MediaStore.MediaColumns.VOLUME_NAME) ?: collection.pathSegments.first()
                 result += VideoEntity(
                     mediaStoreId = id,
                     stableMediaKey = "video:" + id + ":" + cursor.long(MediaStore.Video.Media.DATE_MODIFIED),
-                    uri = if (itemUri == null) ContentUris.withAppendedId(collection, id).toString() else
-                        ContentUris.withAppendedId(MediaStore.Video.Media.getContentUri(
-                            cursor.string(MediaStore.MediaColumns.VOLUME_NAME) ?: collection.pathSegments.first()), id).toString(),
+                    uri = ContentUris.withAppendedId(MediaStore.Video.Media.getContentUri(volume), id).toString(),
                     displayName = displayName,
                     size = cursor.long(MediaStore.Video.Media.SIZE),
                     duration = cursor.long(MediaStore.Video.Media.DURATION),
@@ -178,10 +189,74 @@ class MediaStoreScanner @Inject constructor(
                     mimeType = cursor.string(MediaStore.Video.Media.MIME_TYPE) ?: "video/*",
                     width = cursor.int(MediaStore.Video.Media.WIDTH),
                     height = cursor.int(MediaStore.Video.Media.HEIGHT),
+                    identityEpoch = epochs[volume],
+                    generationAdded = cursor.long(MediaStore.MediaColumns.GENERATION_ADDED).takeIf { it > 0 },
                 )
             }
         }
         return result
+    }
+
+    private val liveMediaColumns = arrayOf(
+        MediaStore.MediaColumns._ID, MediaStore.MediaColumns.VOLUME_NAME,
+        MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.GENERATION_ADDED,
+        MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE,
+        MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.IS_TRASHED,
+        MediaStore.MediaColumns.DATE_EXPIRES,
+    )
+
+    /** An empty cursor proves absence only when the caller also has access to the volume and media type. */
+    fun readLiveMedia(uri: String, epochs: Map<String, String?> = currentIdentityEpochs()): LiveMediaState? {
+        val address = requireNotNull(MediaAddress.parse(uri))
+        val args = mediaVisibilityArgs(MediaStore.MATCH_INCLUDE)
+        val cursor = checkNotNull(resolver.query(Uri.parse(uri), liveMediaColumns, args, null))
+        return cursor.use {
+            if (!it.moveToFirst()) return@use null
+            val live = it.readLiveState(address.collection == "images", address.volume, epochs)
+            check(it.isLast && address.isAliasOf(requireNotNull(MediaAddress.parse(live.identity.uri))))
+            live
+        }
+    }
+
+    fun readSystemTrash(photos: Boolean, epochs: Map<String, String?>): Map<Long, LiveMediaState> {
+        val collection = if (photos) MediaStore.Images.Media.EXTERNAL_CONTENT_URI else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        val cursor = checkNotNull(resolver.query(collection, liveMediaColumns, mediaVisibilityArgs(MediaStore.MATCH_ONLY), null))
+        return cursor.use {
+            buildMap {
+                while (it.moveToNext()) {
+                    val live = it.readLiveState(photos, MediaStore.VOLUME_EXTERNAL, epochs)
+                    if (live.trashed) put(it.long(MediaStore.MediaColumns._ID), live)
+                }
+            }
+        }
+    }
+
+    private fun mediaVisibilityArgs(trashed: Int) = Bundle().apply {
+        putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, trashed)
+        putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_EXCLUDE)
+    }
+
+    private fun Cursor.readLiveState(
+        photos: Boolean,
+        fallbackVolume: String,
+        epochs: Map<String, String?>,
+    ): LiveMediaState {
+        val volume = string(MediaStore.MediaColumns.VOLUME_NAME) ?: fallbackVolume
+        val id = long(MediaStore.MediaColumns._ID)
+        val collection = if (photos) MediaStore.Images.Media.getContentUri(volume) else MediaStore.Video.Media.getContentUri(volume)
+        return LiveMediaState(
+            identity = MediaIdentity(
+                ContentUris.withAppendedId(collection, id).toString(),
+                long(MediaStore.MediaColumns.DATE_ADDED),
+                long(MediaStore.MediaColumns.GENERATION_ADDED).takeIf { it > 0L },
+                epochs[volume],
+            ),
+            displayName = string(MediaStore.MediaColumns.DISPLAY_NAME).orEmpty(),
+            sizeBytes = long(MediaStore.MediaColumns.SIZE),
+            relativePath = string(MediaStore.MediaColumns.RELATIVE_PATH).orEmpty(),
+            trashed = int(MediaStore.MediaColumns.IS_TRASHED) != 0,
+            expiresAt = long(MediaStore.MediaColumns.DATE_EXPIRES).takeIf { it > 0L }?.times(1_000L),
+        )
     }
 
     private fun queryMedia(
@@ -193,7 +268,7 @@ class MediaStoreScanner @Inject constructor(
         afterGeneration: Long?,
         throughGeneration: Long?,
         mediaLabel: String,
-    ): Cursor? {
+    ): Cursor {
         val queryArgs = Bundle().apply {
             putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(sortColumn, fallbackSortColumn))
             putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_DESCENDING)
@@ -228,7 +303,7 @@ class MediaStoreScanner @Inject constructor(
             if (limit != null && limit > 0) putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
         }
         return try {
-            resolver.query(collection, projection, queryArgs, null)
+            checkNotNull(resolver.query(collection, projection, queryArgs, null))
         } catch (security: SecurityException) {
             throw MediaStoreAccessException(context.getString(R.string.media_error_read_permission, mediaLabel), security)
         } catch (_: IllegalArgumentException) {
@@ -264,7 +339,7 @@ class MediaStoreScanner @Inject constructor(
                 }
             }
             try {
-                resolver.query(collection, projection, selection, selectionArgs, sortOrder)
+                checkNotNull(resolver.query(collection, projection, selection, selectionArgs, sortOrder))
             } catch (security: SecurityException) {
                 throw MediaStoreAccessException(context.getString(R.string.media_error_read_permission, mediaLabel), security)
             }

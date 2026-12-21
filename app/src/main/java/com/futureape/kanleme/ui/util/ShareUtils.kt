@@ -40,11 +40,11 @@ fun shareMedia(context: Context, uri: Uri, mimeType: String, title: String) {
 }
 
 fun sharePhoto(context: Context, photo: PhotoEntity) {
-    shareMedia(context, Uri.parse(photo.uri), photo.mimeType.ifBlank { "image/*" }, photo.displayName)
+    shareMedia(context, photoContentUri(photo), photo.mimeType.ifBlank { "image/*" }, photo.displayName)
 }
 
 fun shareVideo(context: Context, video: VideoEntity) {
-    shareMedia(context, Uri.parse(video.uri), video.mimeType.ifBlank { "video/*" }, video.displayName)
+    shareMedia(context, videoContentUri(video), video.mimeType.ifBlank { "video/*" }, video.displayName)
 }
 
 suspend fun shareDailyReportImage(
@@ -75,20 +75,23 @@ suspend fun shareDailyReportImage(
     context.startActivity(chooser)
 }
 
-fun openPhotoInSystemGallery(context: Context, photo: PhotoEntity) {
-    // The stored URI identifies the selected original, including its storage volume.
-    // A motion photo's companion video is not a substitute for that photo.
-    val uri = galleryMediaUri(photo.uri, photo.mediaStoreId, MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
-    if (uri == null) {
-        showGalleryOpenError(context)
-        return
+suspend fun openPhotoInSystemGallery(context: Context, photo: PhotoEntity) {
+    val target = withContext(Dispatchers.IO) {
+        val uri = resolveOriginalPhotoUri(context, photo) ?: return@withContext null
+        val resolver = context.contentResolver
+        val readable = runCatching { resolver.openAssetFileDescriptor(uri, "r")?.use { true } }.getOrNull() == true
+        if (!readable) return@withContext null
+        val mimeType = sequenceOf(runCatching { resolver.getType(uri) }.getOrNull(), photo.mimeType)
+            .firstOrNull { it?.startsWith("image/", ignoreCase = true) == true } ?: "image/*"
+        uri to mimeType.lowercase(Locale.ROOT)
     }
-    openMediaInSystemGallery(
-        context = context,
-        uri = uri,
-        mimeType = photo.mimeType.ifBlank { "image/*" },
-        title = photo.displayName,
-    )
+    withContext(Dispatchers.Main.immediate) {
+        if (target == null) {
+            showGalleryOpenError(context)
+        } else {
+            openMediaInSystemGallery(context, target.first, target.second, photo.displayName, preferPhotoReview = true)
+        }
+    }
 }
 
 fun openVideoInSystemGallery(context: Context, video: VideoEntity) {
@@ -106,9 +109,8 @@ fun openVideoInSystemGallery(context: Context, video: VideoEntity) {
 }
 
 private fun galleryMediaUri(storedUri: String, mediaStoreId: Long, collection: Uri): Uri? {
-    val parsed = Uri.parse(storedUri)
-    if (parsed.scheme == "content" && !parsed.authority.isNullOrBlank()) return parsed
-    return mediaStoreId.takeIf { it > 0 }?.let { ContentUris.withAppendedId(collection, it) }
+    return originalContentUri(storedUri)
+        ?: mediaStoreId.takeIf { it > 0 }?.let { ContentUris.withAppendedId(collection, it) }
 }
 
 fun openMediaInSystemGallery(
@@ -116,8 +118,12 @@ fun openMediaInSystemGallery(
     uri: Uri,
     mimeType: String,
     title: String = context.getString(R.string.media_file_title),
-    fallbackUri: Uri = uri,
+    preferPhotoReview: Boolean = false,
 ) {
+    if (uri.scheme != "content" || uri.authority.isNullOrBlank()) {
+        showGalleryOpenError(context)
+        return
+    }
     val resolvedType = when {
         mimeType.isNotBlank() -> mimeType
         uri.toString().contains("video", ignoreCase = true) -> "video/*"
@@ -129,26 +135,29 @@ fun openMediaInSystemGallery(
         else -> "*/*"
     }
 
-    fun Intent.withMediaGrant(targetUri: Uri): Intent = apply {
-        putExtra(Intent.EXTRA_STREAM, targetUri)
+    fun openIntent(action: String, type: String): Intent = Intent(action).apply {
+        setDataAndType(uri, type)
+        if (!preferPhotoReview) putExtra(Intent.EXTRA_STREAM, uri)
         putExtra(Intent.EXTRA_TITLE, title)
-        clipData = ClipData.newRawUri(title, targetUri)
+        clipData = ClipData.newRawUri(title, uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         if (!context.hasActivity()) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
-    fun viewIntent(targetUri: Uri, type: String?): Intent = Intent(Intent.ACTION_VIEW).apply {
-        if (type == null) data = targetUri else setDataAndType(targetUri, type)
-    }.withMediaGrant(targetUri)
-
-    val candidates = listOf(uri, fallbackUri).distinct().flatMap { target ->
-        listOf(
-            Intent(MediaStore.ACTION_REVIEW).apply { setDataAndType(target, resolvedType) }.withMediaGrant(target),
-            viewIntent(target, resolvedType),
-            viewIntent(target, broadType),
-            Intent("com.android.camera.action.REVIEW").apply { setDataAndType(target, broadType) }.withMediaGrant(target),
-        ).distinctBy { it.action to it.type }
-    }
+    val candidates = buildList {
+        if (preferPhotoReview) {
+            add(openIntent(MediaStore.ACTION_REVIEW, resolvedType))
+            add(openIntent(MediaStore.ACTION_REVIEW, broadType))
+            add(openIntent("com.android.camera.action.REVIEW", resolvedType))
+            add(openIntent("com.android.camera.action.REVIEW", broadType))
+        }
+        add(openIntent(Intent.ACTION_VIEW, resolvedType))
+        add(openIntent(Intent.ACTION_VIEW, broadType))
+        if (!preferPhotoReview) {
+            add(openIntent(MediaStore.ACTION_REVIEW, resolvedType))
+            add(openIntent("com.android.camera.action.REVIEW", broadType))
+        }
+    }.distinctBy { it.action to it.type }
 
     // Try each supported protocol on the same original. Do not open the gallery's
     // home page or create a cache copy: either would lose the selected media item.
@@ -157,7 +166,7 @@ fun openMediaInSystemGallery(
             context.startActivity(candidate)
             return
         } catch (_: ActivityNotFoundException) {
-            // The gallery may support VIEW but not REVIEW.
+            // Try the next protocol for the same item.
         } catch (_: SecurityException) {
             // Try another gallery protocol with the same read grant.
         } catch (_: IllegalArgumentException) {

@@ -17,8 +17,9 @@ import androidx.room.RoomDatabase
         OperationHistoryEntity::class,
         SimilarAnalysisTaskEntity::class,
         MediaSyncStateEntity::class,
+        MediaAuthorizationJournalEntry::class,
     ],
-    version = 22,
+    version = 23,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -29,4 +30,5 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun statsDao(): StatsDao
     abstract fun operationDao(): OperationDao
     abstract fun mediaSyncStateDao(): MediaSyncStateDao
+    abstract fun mediaAuthorizationJournalDao(): MediaAuthorizationJournalDao
 }

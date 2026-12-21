@@ -37,7 +37,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MoreVert
@@ -78,7 +77,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -118,10 +116,18 @@ private fun AdvancedPhotoContent(viewModel: KanlemeViewModel, onBack: () -> Unit
     var viewingUri by rememberSaveable { mutableStateOf<String?>(null) }
     var deletingUri by rememberSaveable { mutableStateOf<String?>(null) }
     var gridView by rememberSaveable { mutableStateOf(true) }
-    var firstResume by remember { mutableStateOf(true) }
+    fun updateAccess() {
+        val latest = MediaAccessSnapshot.current(context)
+        if (latest.key != access.key) {
+            viewingUri = null
+            library.invalidateAccess()
+        } else if (!latest.canReadImages && latest.canReadSelectedVisualMedia) {
+            library.revalidateLimitedAccess()
+        }
+        access = latest
+    }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        access = MediaAccessSnapshot.current(context)
-        library.invalidateAccess()
+        updateAccess()
     }
     val requestAccess = {
         val permissions = if (Build.VERSION.SDK_INT >= 34) arrayOf(
@@ -159,15 +165,7 @@ private fun AdvancedPhotoContent(viewModel: KanlemeViewModel, onBack: () -> Unit
             library.leave(clearResults = !context.isAdvancedConfigurationChange())
         }
     }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        val latest = MediaAccessSnapshot.current(context)
-        if (!firstResume && (latest.key != access.key || (!latest.canReadImages && latest.canReadSelectedVisualMedia))) {
-            viewingUri = null
-            library.invalidateAccess()
-        }
-        access = latest
-        firstResume = false
-    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { updateAccess() }
 
     AdvancedPage(
         title = stringResource(R.string.advanced_photo_title),
@@ -573,73 +571,41 @@ private fun PhotoFolderSheet(
 @Composable
 private fun PhotoFilterSheet(initial: AdvancedPhotoFilter, onDismiss: () -> Unit, onApply: (AdvancedPhotoFilter) -> Unit) {
     var draft by remember { mutableStateOf(initial) }
-    fun mib(value: Long?): String = value?.let {
-        java.math.BigDecimal(it).divide(java.math.BigDecimal(1_048_576)).stripTrailingZeros().toPlainString()
-    }.orEmpty()
-    var minSize by remember { mutableStateOf(mib(initial.size.minBytes)) }
-    var maxSize by remember { mutableStateOf(mib(initial.size.maxBytes)) }
+    var minSize by rememberSaveable { mutableStateOf(sizeInMebibytes(initial.size.minBytes)) }
+    var maxSize by rememberSaveable { mutableStateOf(sizeInMebibytes(initial.size.maxBytes)) }
     val range = remember(minSize, maxSize) { PhotoSizeRange.parse(minSize, maxSize) }
-    AdvancedSheet(onDismiss = onDismiss) {
-        Column(Modifier.fillMaxWidth().heightIn(max = 680.dp).padding(horizontal = 22.dp)) {
-            AdvancedSectionHeading(stringResource(R.string.advanced_filter))
-            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                item {
-                    PhotoChoices(R.string.advanced_resolution, PhotoResolution.entries, draft.resolution) { draft = draft.copy(resolution = it) }
-                    Text(stringResource(R.string.advanced_photo_resolution_note), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                item {
-                    Text(stringResource(R.string.advanced_size), style = MaterialTheme.typography.titleMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(minSize, { minSize = it }, Modifier.weight(1f), singleLine = true,
-                            isError = range.isFailure, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            label = { Text(stringResource(R.string.advanced_size_min)) }, shape = RoundedCornerShape(16.dp))
-                        OutlinedTextField(maxSize, { maxSize = it }, Modifier.weight(1f), singleLine = true,
-                            isError = range.isFailure, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            label = { Text(stringResource(R.string.advanced_size_max)) }, shape = RoundedCornerShape(16.dp))
-                    }
-                    Text(stringResource(if (range.isFailure) R.string.advanced_size_error else R.string.advanced_size_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (range.isFailure) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                    PhotoSizePresets(minSize, maxSize) { min, max -> minSize = min; maxSize = max }
-                }
-                item { PhotoChoices(R.string.advanced_orientation, PhotoOrientation.entries, draft.orientation) { draft = draft.copy(orientation = it) } }
-                item { PhotoChoices(R.string.advanced_format, PhotoFormat.entries, draft.format) { draft = draft.copy(format = it) } }
-                item { PhotoChoices(R.string.advanced_photo_kind, PhotoKind.entries, draft.kind) { draft = draft.copy(kind = it) } }
-                item { PhotoChoices(R.string.advanced_date, PhotoDate.entries, draft.date) { draft = draft.copy(date = it) } }
-                item { PhotoChoices(R.string.advanced_sort, PhotoSort.entries, draft.sort) { draft = draft.copy(sort = it) } }
+    AdvancedFilterSheet(
+        onDismiss = onDismiss,
+        onReset = { draft = AdvancedPhotoFilter(query = initial.query); minSize = ""; maxSize = "" },
+        onApply = { range.getOrNull()?.let { onApply(draft.copy(size = it)) } },
+        sizeValid = range.isSuccess,
+    ) { expanded ->
+        AdvancedFilterChoice(R.string.advanced_sort, PhotoSort.entries, draft.sort, expanded, { photoFilterLabel(it) }) {
+            draft = draft.copy(sort = it)
+        }
+        AdvancedFilterGroup(R.string.advanced_filter_general) {
+            AdvancedFilterChoice(R.string.advanced_photo_kind, PhotoKind.entries, draft.kind, expanded, { photoFilterLabel(it) }) {
+                draft = draft.copy(kind = it)
             }
-            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = { draft = AdvancedPhotoFilter(query = initial.query); minSize = ""; maxSize = "" }) {
-                    Text(stringResource(R.string.advanced_reset))
-                }
-                Button(onClick = { range.getOrNull()?.let { onApply(draft.copy(size = it)) } }, enabled = range.isSuccess) {
-                    Text(stringResource(R.string.advanced_apply))
-                }
+            AdvancedFilterChoice(R.string.advanced_date, PhotoDate.entries, draft.date, expanded, { photoFilterLabel(it) }) {
+                draft = draft.copy(date = it)
+            }
+            AdvancedFilterSize(minSize, maxSize, range.isSuccess, expanded) { min, max ->
+                minSize = min
+                maxSize = max
             }
         }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun PhotoSizePresets(min: String, max: String, onSelect: (String, String) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        listOf(Triple("", "", R.string.advanced_all), Triple("", "100", R.string.advanced_size_small),
-            Triple("500", "", R.string.advanced_size_large), Triple("1024", "", R.string.advanced_size_huge)).forEach {
-            FilterChip(min == it.first && max == it.second, { onSelect(it.first, it.second) },
-                label = { Text(stringResource(it.third)) }, shape = RoundedCornerShape(999.dp))
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun <T : Enum<T>> PhotoChoices(titleRes: Int, values: List<T>, selected: T, onSelect: (T) -> Unit) {
-    Text(stringResource(titleRes), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(bottom = 2.dp))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        values.forEach { value ->
-            FilterChip(value == selected, { onSelect(value) }, label = { Text(photoFilterLabel(value)) }, shape = RoundedCornerShape(999.dp))
+        AdvancedFilterGroup(R.string.advanced_filter_specs) {
+            AdvancedFilterChoice(
+                R.string.advanced_resolution, PhotoResolution.entries, draft.resolution, expanded,
+                { photoFilterLabel(it) }, note = R.string.advanced_photo_resolution_note,
+            ) { draft = draft.copy(resolution = it) }
+            AdvancedFilterChoice(R.string.advanced_orientation, PhotoOrientation.entries, draft.orientation, expanded, { photoFilterLabel(it) }) {
+                draft = draft.copy(orientation = it)
+            }
+            AdvancedFilterChoice(R.string.advanced_format, PhotoFormat.entries, draft.format, expanded, { photoFilterLabel(it) }) {
+                draft = draft.copy(format = it)
+            }
         }
     }
 }

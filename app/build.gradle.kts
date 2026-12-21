@@ -38,8 +38,8 @@ android {
         applicationId = "com.futureape.kanleme"
         minSdk = 30
         targetSdk = 36
-        versionCode = 61
-        versionName = "2.3.5"
+        versionCode = 62
+        versionName = "2.3.6"
 
         vectorDrawables.useSupportLibrary = true
         testInstrumentationRunner = "com.futureape.kanleme.HiltTestRunner"
@@ -141,12 +141,14 @@ dependencies {
     kapt("com.google.dagger:hilt-compiler:2.60.1")
     implementation("androidx.hilt:hilt-lifecycle-viewmodel-compose:1.4.0")
     implementation("androidx.hilt:hilt-work:1.4.0")
+    kapt("androidx.hilt:hilt-compiler:1.4.0")
 
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-ui:1.11.1")
     implementation("androidx.media3:media3-inspector-frame:1.11.1")
     implementation("androidx.media3:media3-effect:1.11.1")
     implementation("androidx.documentfile:documentfile:1.1.0")
+    implementation("androidx.exifinterface:exifinterface:1.4.2")
     implementation("io.coil-kt.coil3:coil-compose:3.6.3")
     implementation("io.coil-kt.coil3:coil-gif:3.6.3")
     baselineProfile(project(":benchmark"))

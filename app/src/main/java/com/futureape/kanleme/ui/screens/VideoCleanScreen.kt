@@ -1,20 +1,17 @@
 package com.futureape.kanleme.ui.screens
 
 import android.content.ContentUris
-import android.content.Context
 import android.net.Uri
-import android.media.AudioManager
-import android.os.SystemClock
 import android.provider.MediaStore
+import android.view.LayoutInflater
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -25,17 +22,20 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Visibility
@@ -62,15 +64,18 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -82,8 +87,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -92,12 +102,17 @@ import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
@@ -108,7 +123,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -119,19 +140,27 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.futureape.kanleme.data.local.VideoEntity
+import com.futureape.kanleme.data.repository.CleaningScope
+import com.futureape.kanleme.data.repository.DashboardStats
 import com.futureape.kanleme.data.repository.SwipeAction
 import com.futureape.kanleme.data.settings.AppSettings
+import com.futureape.kanleme.data.settings.ThemeMode
 import com.futureape.kanleme.data.settings.VideoDisplayMode
 import com.futureape.kanleme.R
 import com.futureape.kanleme.ui.components.AdaptiveWidthInfo
 import com.futureape.kanleme.ui.components.EmptyState
+import com.futureape.kanleme.ui.components.LocalMorphAnimationsEnabled
+import com.futureape.kanleme.ui.theme.KanlemeTheme
 import com.futureape.kanleme.ui.util.HapticKit
+import com.futureape.kanleme.ui.util.LocalMediaThumbnail
 import com.futureape.kanleme.ui.util.formatDuration
 import com.futureape.kanleme.ui.util.formatSize
 import com.futureape.kanleme.ui.util.rememberHapticKit
 import com.futureape.kanleme.ui.util.shareVideo
 import com.futureape.kanleme.ui.viewmodel.KanlemeViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -139,129 +168,128 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private fun AudioManager.isMusicStreamMuted(): Boolean =
-    runCatching { isStreamMute(AudioManager.STREAM_MUSIC) }.getOrDefault(false)
+private val ReelRailTouchSize = 48.dp
+private val ReelRailWidth = 58.dp
+private val ReelRailEndPadding = 12.dp
+private val ReelRailProgressClearance = 30.dp
+private val ReelRailHeaderClearance = 88.dp
+private val ReelRailIconSize = 32.dp
+private val ReelRailItemPadding = 2.dp
+private const val ReelRailActionCount = 4
 
-private fun AudioManager.setMusicStreamMuted(muted: Boolean) {
-    val alreadyMuted = isMusicStreamMuted()
-    if (alreadyMuted == muted) return
-    runCatching {
-        adjustStreamVolume(
-            AudioManager.STREAM_MUSIC,
-            if (muted) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE,
-            0,
-        )
-    }
-}
+private data class VideoCleanPresentation(
+    val videos: List<VideoEntity>,
+    val preparing: Boolean,
+    val dashboard: DashboardStats,
+    val scope: CleaningScope,
+    val actionCount: Int,
+    val pendingKeepCount: Int,
+)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun VideoCleanScreen(
     viewModel: KanlemeViewModel,
     bottomContentPadding: Dp = 28.dp,
+    isActive: Boolean,
     onBack: () -> Unit,
 ) {
     val rawVideos by viewModel.videoDeck.collectAsStateWithLifecycle()
     val deckPreparing by viewModel.videoDeckPreparing.collectAsStateWithLifecycle()
-    val videos = remember(rawVideos) { rawVideos.distinctBy { it.mediaStoreId } }
-    val dashboard by viewModel.dashboard.collectAsStateWithLifecycle()
-    val scope by viewModel.videoScope.collectAsStateWithLifecycle()
+    val liveVideos = remember(rawVideos) { rawVideos.distinctBy { it.mediaStoreId } }
+    val liveDashboard by viewModel.dashboard.collectAsStateWithLifecycle()
+    val liveScope by viewModel.videoScope.collectAsStateWithLifecycle()
     val folders by viewModel.videoFolders.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val settingsLoaded by viewModel.settingsLoaded.collectAsStateWithLifecycle()
-    val videoSessionActionCount by viewModel.videoSessionActionCount.collectAsStateWithLifecycle()
-    val lastVideoAction by viewModel.lastVideoAction.collectAsStateWithLifecycle()
+    val liveActionCount by viewModel.videoSessionActionCount.collectAsStateWithLifecycle()
     val pendingVideoKeeps by viewModel.pendingVideoKeeps.collectAsStateWithLifecycle()
+    val livePresentation = VideoCleanPresentation(
+        liveVideos, deckPreparing, liveDashboard, liveScope, liveActionCount, pendingVideoKeeps.size,
+    )
+    val lastPresentation = remember { mutableStateOf(livePresentation) }
+    // The session can clear its queue immediately while the outgoing destination still draws it.
+    SideEffect { if (isActive) lastPresentation.value = livePresentation }
+    val (videos, preparing, dashboard, scope, videoSessionActionCount, pendingKeepCount) =
+        if (isActive) livePresentation else lastPresentation.value
     val haptics = rememberHapticKit(settings)
     val uiScope = rememberCoroutineScope()
     var showGuide by remember { mutableStateOf(false) }
-    var showDatePicker by remember { mutableStateOf(false) }
-    var showFolderPicker by remember { mutableStateOf(false) }
+    var showDatePicker by rememberSaveable { mutableStateOf(false) }
+    var showFolderPicker by rememberSaveable { mutableStateOf(false) }
     val videoChromeVisible = settingsLoaded && settings.videoChromeVisible
-    val context = LocalContext.current
-    val audioManager = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
-    val initialSystemMusicMuted = remember(audioManager) { audioManager.isMusicStreamMuted() }
-    var sessionMuted by remember { mutableStateOf<Boolean?>(null) }
+    var sessionMuted by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val videoMuted = sessionMuted ?: settings.videoDefaultMuted
     val pagerState = rememberPagerState(pageCount = { videos.size.coerceAtLeast(1) })
     var lastAppliedShuffleSeed by remember { mutableStateOf(scope.randomSeed) }
-    var lastSettledPage by remember { mutableIntStateOf(0) }
+    var lastSettledPage by remember { mutableIntStateOf(pagerState.settledPage) }
+    var lastSettledDeck by remember { mutableStateOf<List<Long>>(emptyList()) }
+    val deckIds = remember(videos) { videos.map { it.id } }
 
     fun leaveCleaning() {
-        viewModel.finishVideoCleaningSession(videos.getOrNull(pagerState.currentPage))
-        viewModel.resetVideoSessionDateMode()
+        viewModel.setViewedVideo(videos.getOrNull(pagerState.settledPage))
         onBack()
     }
 
-    BackHandler(onBack = ::leaveCleaning)
+    BackHandler(enabled = isActive, onBack = ::leaveCleaning)
 
-    DisposableEffect(audioManager, initialSystemMusicMuted) {
-        onDispose {
-            audioManager.setMusicStreamMuted(initialSystemMusicMuted)
-        }
-    }
-    LaunchedEffect(settingsLoaded) {
-        if (settingsLoaded && sessionMuted == null) {
-            sessionMuted = if (settings.videoDefaultMuted) true else audioManager.isMusicStreamMuted()
-        }
-    }
-    LaunchedEffect(settingsLoaded, sessionMuted) {
-        if (!settingsLoaded) return@LaunchedEffect
-        audioManager.setMusicStreamMuted(sessionMuted ?: return@LaunchedEffect)
-    }
-    LaunchedEffect(videos.isEmpty(), deckPreparing, dashboard.videoCount, dashboard.processedVideoCount, scope) {
-        if (videos.isEmpty() && !deckPreparing && dashboard.processedVideoCount < dashboard.videoCount) viewModel.loadVideoDeck(scope)
-    }
-    LaunchedEffect(scope.randomSeed, videos.firstOrNull()?.mediaStoreId) {
-        if (scope.sortOrder == "random" && scope.randomSeed != lastAppliedShuffleSeed && videos.isNotEmpty()) {
+    LaunchedEffect(isActive, scope.randomSeed, videos.firstOrNull()?.id) {
+        if (isActive && scope.sortOrder == "random" && scope.randomSeed != lastAppliedShuffleSeed && videos.isNotEmpty()) {
+            lastSettledPage = 0
             pagerState.scrollToPage(0)
             lastAppliedShuffleSeed = scope.randomSeed
         }
-        lastSettledPage = pagerState.currentPage
     }
-    LaunchedEffect(videos.isNotEmpty(), settings.videoGuideShown) {
-        showGuide = videos.isNotEmpty() && !settings.videoGuideShown
+    LaunchedEffect(isActive, videos.isNotEmpty(), settings.videoGuideShown) {
+        if (isActive) showGuide = videos.isNotEmpty() && !settings.videoGuideShown
     }
-    LaunchedEffect(videos.size) {
-        if (videos.isNotEmpty() && pagerState.currentPage >= videos.size) {
+    LaunchedEffect(isActive, videos.size) {
+        if (isActive && videos.isNotEmpty() && pagerState.currentPage >= videos.size) {
             pagerState.scrollToPage((videos.size - 1).coerceAtLeast(0))
         }
     }
-    LaunchedEffect(pagerState.settledPage, videos) {
+    LaunchedEffect(isActive, pagerState.settledPage, deckIds) {
+        if (!isActive) return@LaunchedEffect
         val currentPage = pagerState.settledPage
-        if (videos.isNotEmpty() && currentPage > lastSettledPage) {
-            (lastSettledPage until currentPage).forEach { index ->
-                videos.getOrNull(index)?.let { viewModel.markVideoPendingKeep(it) }
+        if (deckIds == lastSettledDeck) {
+            if (currentPage > lastSettledPage) {
+                (lastSettledPage until currentPage).forEach { index ->
+                    videos.getOrNull(index)?.let(viewModel::markVideoPendingKeep)
+                }
+            } else if (currentPage < lastSettledPage) {
+                (currentPage until lastSettledPage).forEach { index ->
+                    videos.getOrNull(index)?.let { viewModel.undoPendingVideoKeep(it.id) }
+                }
             }
-        } else if (videos.isNotEmpty() && currentPage < lastSettledPage) {
-            repeat(lastSettledPage - currentPage) {
-                viewModel.undoPendingVideoKeep()
-            }
+            if (lastSettledPage != currentPage) haptics.tick()
         }
+        viewModel.setViewedVideo(videos.getOrNull(currentPage))
         lastSettledPage = currentPage
-        haptics.tick()
+        lastSettledDeck = deckIds
     }
 
     fun performVideoAction(video: VideoEntity, action: SwipeAction) {
-        if (showGuide) return
+        if (!isActive || showGuide) return
         when (action) {
             SwipeAction.Keep -> haptics.keep()
             SwipeAction.Delete -> haptics.delete()
             SwipeAction.Favorite -> haptics.favorite()
         }
-        uiScope.launch {
-            if (videos.size > 1 && pagerState.currentPage >= videos.lastIndex) {
-                pagerState.scrollToPage((videos.lastIndex - 1).coerceAtLeast(0))
-            }
-            viewModel.onVideoAction(video, action)
-        }
+        viewModel.onVideoAction(video, action)
     }
 
+    val pageModifier = Modifier.fillMaxSize().then(
+        if (isActive) Modifier else Modifier.clearAndSetSemantics {}.pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+            }
+        },
+    )
     if (videos.isEmpty()) {
-        Column(Modifier.fillMaxSize().padding(top = 36.dp)) {
+        Column(pageModifier.padding(top = 36.dp)) {
             ScreenHeader(stringResource(R.string.video_clean_title), stringResource(R.string.video_clean_subtitle), ::leaveCleaning)
             Box(Modifier.fillMaxSize().padding(18.dp), contentAlignment = Alignment.Center) {
-                if (deckPreparing) {
+                if (preparing) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         CircularProgressIndicator()
                         Text(stringResource(R.string.video_queue_preparing), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
@@ -282,8 +310,9 @@ fun VideoCleanScreen(
 
     val currentVideoPage = pagerState.currentPage.coerceIn(0, videos.lastIndex)
     val currentVideo = videos.getOrNull(currentVideoPage)
+    var actionRailGuideBounds by remember(currentVideo?.id) { mutableStateOf<Rect?>(null) }
     val activeVideoPage = pagerState.targetPage.coerceIn(0, videos.lastIndex)
-    val remainingVideos = (dashboard.videoCount - dashboard.processedVideoCount - pendingVideoKeeps.size)
+    val remainingVideos = (dashboard.videoCount - dashboard.processedVideoCount - pendingKeepCount)
         .coerceAtLeast(0)
         .coerceAtLeast(videos.size)
     val sessionProgress = cleaningSessionProgress(
@@ -292,18 +321,13 @@ fun VideoCleanScreen(
         availableRemaining = remainingVideos,
     )
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(pageModifier.background(Color.Black)) {
         AdaptiveWidthInfo { isMediumOrExpanded, isExpanded ->
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                val pagerModifier = when {
-                    isExpanded -> Modifier.widthIn(min = 480.dp, max = if (settings.videoDisplayMode == VideoDisplayMode.FIT_SCREEN) 860.dp else 720.dp).fillMaxHeight()
-                    isMediumOrExpanded -> Modifier.widthIn(min = 420.dp, max = 680.dp).fillMaxHeight()
-                    else -> Modifier.fillMaxSize()
-                }
                 VerticalPager(
                     state = pagerState,
-                    modifier = pagerModifier,
-                    userScrollEnabled = !showGuide,
+                    modifier = videoReelViewport(settings.videoDisplayMode, isMediumOrExpanded, isExpanded),
+                    userScrollEnabled = isActive && !showGuide,
                     beyondViewportPageCount = 1,
                     key = { page -> videos.getOrNull(page)?.mediaStoreId ?: page },
                 ) { page ->
@@ -316,10 +340,10 @@ fun VideoCleanScreen(
                         haptics = haptics,
                         shouldPrepare = page == activeVideoPage || page == lastSettledPage,
                         isCurrent = page == activeVideoPage,
+                        screenActive = isActive,
                         pageIndex = (dashboard.processedVideoCount + page + 1).coerceAtLeast(1),
                         total = dashboard.videoCount.coerceAtLeast(videos.size),
                         sessionActionCount = videoSessionActionCount,
-                        lastAction = lastVideoAction,
                         chromeVisible = videoChromeVisible,
                         muted = videoMuted,
                         bottomContentPadding = bottomContentPadding,
@@ -327,13 +351,21 @@ fun VideoCleanScreen(
                         onFavorite = { performVideoAction(video, SwipeAction.Favorite) },
                         onDelete = { performVideoAction(video, SwipeAction.Delete) },
                         onChromeVisibilityChange = { visible -> viewModel.setVideoChromeVisible(visible) },
+                        onRestoreActionRail = {
+                            haptics.tick()
+                            viewModel.setVideoChromeVisible(true)
+                            viewModel.setVideoShowActionRail(true)
+                        },
+                        onActionRailPositioned = if (showGuide && page == currentVideoPage) {
+                            { bounds -> actionRailGuideBounds = bounds }
+                        } else null,
                         onMuteChange = { muted -> sessionMuted = muted },
                         onUndo = {
-                            if (!showGuide) {
+                            if (isActive && !showGuide) {
                                 haptics.undo()
-                                val mediaStoreId = viewModel.undoVideoCleaningAction()
-                                if (mediaStoreId != null) {
-                                    val index = videos.indexOfFirst { it.mediaStoreId == mediaStoreId }
+                                val videoId = viewModel.undoVideoCleaningAction()
+                                if (videoId != null) {
+                                    val index = videos.indexOfFirst { it.id == videoId }
                                     if (index >= 0) uiScope.launch { pagerState.animateScrollToPage(index) }
                                 }
                             }
@@ -343,30 +375,24 @@ fun VideoCleanScreen(
             }
         }
 
-        androidx.compose.animation.AnimatedVisibility(
-            visible = videoChromeVisible && (settings.videoShowTopBar || settings.videoShowFolderChips),
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.TopCenter),
-        ) {
-            VideoOrganizerTopRow(
-                    progressPercent = sessionProgress.percent,
-                    remainingCount = sessionProgress.remaining,
-                    deletedSizeBytes = dashboard.pendingDeleteBytes,
-                    displayMode = settings.videoDisplayMode,
-                    dateMode = scope.dateMode,
-                    showProgress = settings.videoShowTopBar,
-                    showFolderChips = settings.videoShowFolderChips,
-                    showShuffle = false,
-                    onToggleDisplayMode = { haptics.tick(); viewModel.toggleVideoDisplayModeQuick() },
-                    onDateClick = { haptics.tick(); showDatePicker = true },
-                    onFolderClick = { haptics.tick(); showFolderPicker = true },
-                    onShuffle = { haptics.threshold(); viewModel.reshuffleVideoCleaningSession() },
-                )
-        }
+        VideoReelHeader(
+            settings = settings,
+            chromeVisible = videoChromeVisible,
+            dateMode = scope.dateMode,
+            progressPercent = sessionProgress.percent,
+            remainingCount = sessionProgress.remaining,
+            deletedSizeBytes = dashboard.pendingDeleteBytes,
+            onToggleDisplayMode = { haptics.tick(); viewModel.toggleVideoDisplayModeQuick() },
+            onDateClick = { haptics.tick(); showDatePicker = true },
+            onFolderClick = { haptics.tick(); showFolderPicker = true },
+        )
 
         androidx.compose.animation.AnimatedVisibility(visible = showGuide, modifier = Modifier.fillMaxSize()) {
-            VideoPositionGuideOverlay(onDismiss = { haptics.tick(); showGuide = false; viewModel.markVideoGuideShown() })
+            VideoPositionGuideOverlay(
+                bottomContentPadding = bottomContentPadding,
+                actionRailBounds = actionRailGuideBounds,
+                onDismiss = { haptics.tick(); showGuide = false; viewModel.markVideoGuideShown() },
+            )
         }
         OrganizerDatePickerAnimatedOverlay(
             visible = showDatePicker,
@@ -377,7 +403,7 @@ fun VideoCleanScreen(
         )
         if (currentVideo != null) {
             OrganizerFolderPickerOverlay(
-                visible = showFolderPicker,
+                visible = showFolderPicker && settings.autoMoveOnKeepFavorite,
                 title = stringResource(R.string.video_archive_current_title),
                 folders = folders.ifEmpty { listOf("DCIM/Camera/", "Movies/", "Download/") },
                 onArchive = { path -> haptics.keep(); viewModel.archiveVideoToFolder(currentVideo, path) },
@@ -399,7 +425,11 @@ private data class VideoPositionGuideStep(
 )
 
 @Composable
-private fun VideoPositionGuideOverlay(onDismiss: () -> Unit) {
+private fun VideoPositionGuideOverlay(
+    bottomContentPadding: Dp,
+    actionRailBounds: Rect?,
+    onDismiss: () -> Unit,
+) {
     var stepIndex by remember { mutableIntStateOf(0) }
     val steps = listOf(
         VideoPositionGuideStep(
@@ -430,11 +460,14 @@ private fun VideoPositionGuideOverlay(onDismiss: () -> Unit) {
         VideoPositionGuideStep(
             title = R.string.video_guide_actions_title,
             body = R.string.video_guide_actions_body,
-            targetAlignment = Alignment.CenterEnd,
-            cardAlignment = Alignment.CenterStart,
-            targetWidth = 92.dp,
-            targetHeight = 424.dp,
-            targetPadding = androidx.compose.foundation.layout.PaddingValues(end = 12.dp),
+            targetAlignment = Alignment.BottomEnd,
+            cardAlignment = Alignment.TopCenter,
+            targetWidth = ReelRailWidth,
+            targetHeight = 210.dp,
+            targetPadding = androidx.compose.foundation.layout.PaddingValues(
+                end = ReelRailEndPadding,
+                bottom = bottomContentPadding + ReelRailProgressClearance,
+            ),
         ),
     )
     val step = steps[stepIndex.coerceIn(0, steps.lastIndex)]
@@ -449,24 +482,46 @@ private fun VideoPositionGuideOverlay(onDismiss: () -> Unit) {
         contentColor = Color.White,
     )
     val guideQuietBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
-    Box(Modifier.fillMaxSize()) {
+    var guideOrigin by remember { mutableStateOf(Offset.Zero) }
+    Box(Modifier.fillMaxSize().onGloballyPositioned { guideOrigin = it.boundsInRoot().topLeft }) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.66f)))
-        Box(
-            modifier = Modifier
-                .align(step.targetAlignment)
-                .padding(step.targetPadding)
-                .size(width = step.targetWidth, height = step.targetHeight)
-                .border(2.dp, guideAccent.copy(alpha = 0.90f), RoundedCornerShape(28.dp))
-                .background(guideAccent.copy(alpha = 0.10f), RoundedCornerShape(28.dp)),
-        )
+        val railBounds = actionRailBounds?.takeIf { stepIndex == steps.lastIndex && !it.isEmpty }
+        if (railBounds != null) {
+            Canvas(Modifier.fillMaxSize()) {
+                val corner = CornerRadius(18.dp.toPx())
+                val bounds = railBounds.translate(-guideOrigin).inflate(3.dp.toPx())
+                drawRoundRect(guideAccent.copy(alpha = 0.10f), bounds.topLeft, bounds.size, corner)
+                drawRoundRect(
+                    guideAccent.copy(alpha = 0.90f), bounds.topLeft, bounds.size, corner,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()),
+                )
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .align(step.targetAlignment)
+                    .padding(step.targetPadding)
+                    .size(width = step.targetWidth, height = step.targetHeight)
+                    .border(2.dp, guideAccent.copy(alpha = 0.90f), RoundedCornerShape(28.dp))
+                    .background(guideAccent.copy(alpha = 0.10f), RoundedCornerShape(28.dp)),
+            )
+        }
         Surface(
-            modifier = Modifier.align(step.cardAlignment).padding(horizontal = 22.dp, vertical = 42.dp).fillMaxWidth(),
+            modifier = Modifier.align(step.cardAlignment)
+                .padding(
+                    start = 22.dp,
+                    end = 22.dp,
+                    top = 42.dp,
+                    bottom = if (step.cardAlignment == Alignment.BottomCenter) maxOf(bottomContentPadding, 42.dp) else 42.dp,
+                )
+                .widthIn(max = 560.dp)
+                .fillMaxWidth(),
             shape = RoundedCornerShape(28.dp),
             color = guideCardColor,
             contentColor = Color.White,
             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
         ) {
-            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.photo_guide_step, stepIndex + 1, steps.size), style = MaterialTheme.typography.labelLarge, color = guideAccent)
                 Text(stringResource(step.title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color.White)
                 Text(stringResource(step.body), style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.72f))
@@ -493,7 +548,47 @@ private fun VideoPositionGuideOverlay(onDismiss: () -> Unit) {
 }
 
 @Composable
-internal fun VideoOrganizerTopRow(
+internal fun BoxScope.VideoReelHeader(
+    settings: AppSettings,
+    chromeVisible: Boolean,
+    dateMode: String,
+    progressPercent: Int,
+    remainingCount: Int,
+    deletedSizeBytes: Long,
+    onToggleDisplayMode: () -> Unit,
+    onDateClick: () -> Unit,
+    onFolderClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    includeStatusBarsPadding: Boolean = true,
+    onProgressClick: (() -> Unit)? = null,
+) {
+    val showFolderChips = settings.videoShowFolderChips && settings.autoMoveOnKeepFavorite
+    androidx.compose.animation.AnimatedVisibility(
+        visible = chromeVisible && (settings.videoShowTopBar || showFolderChips),
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = Modifier.align(Alignment.TopCenter).then(modifier),
+    ) {
+        VideoOrganizerTopRow(
+            progressPercent = progressPercent,
+            remainingCount = remainingCount,
+            deletedSizeBytes = deletedSizeBytes,
+            displayMode = settings.videoDisplayMode,
+            dateMode = dateMode,
+            showProgress = settings.videoShowTopBar,
+            showFolderChips = showFolderChips,
+            showDisplayMode = !settings.videoShowActionRail,
+            onToggleDisplayMode = onToggleDisplayMode,
+            onDateClick = onDateClick,
+            onFolderClick = onFolderClick,
+            includeStatusBarsPadding = includeStatusBarsPadding,
+            onProgressClick = onProgressClick,
+        )
+    }
+}
+
+@Composable
+private fun VideoOrganizerTopRow(
     progressPercent: Int,
     remainingCount: Int,
     deletedSizeBytes: Long,
@@ -501,27 +596,30 @@ internal fun VideoOrganizerTopRow(
     dateMode: String,
     showProgress: Boolean,
     showFolderChips: Boolean,
-    showShuffle: Boolean,
+    showDisplayMode: Boolean,
     onToggleDisplayMode: () -> Unit,
     onDateClick: () -> Unit,
     onFolderClick: () -> Unit,
-    onShuffle: () -> Unit,
     modifier: Modifier = Modifier,
-    includeStatusBarsPadding: Boolean = true,
+    includeStatusBarsPadding: Boolean,
+    onProgressClick: (() -> Unit)?,
 ) {
     Row(
         modifier = modifier
             .then(if (includeStatusBarsPadding) Modifier.statusBarsPadding() else Modifier)
             .padding(vertical = 12.dp)
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
     ) {
-        VideoTopPill(
-            label = stringResource(displayMode.labelRes),
-            onClick = onToggleDisplayMode,
-        )
+        if (showDisplayMode) {
+            VideoTopPill(
+                label = stringResource(displayMode.labelRes),
+                onClick = onToggleDisplayMode,
+            )
+        }
         VideoTopPill(
             label = organizerDateModeLabel(dateMode),
             icon = Icons.Rounded.CalendarToday,
@@ -541,16 +639,10 @@ internal fun VideoOrganizerTopRow(
                 remainingCount = remainingCount,
                 remainingLabel = stringResource(R.string.video_count_unit),
                 releasableBytes = deletedSizeBytes,
-                modifier = Modifier.width(94.dp),
+                modifier = Modifier.width(94.dp)
+                    .then(if (onProgressClick != null) Modifier.clickable(onClick = onProgressClick) else Modifier),
                 compact = true,
                 progressLabel = stringResource(R.string.video_progress_target),
-            )
-        }
-        if (showShuffle) {
-            ShuffleSessionButton(
-                label = stringResource(R.string.photo_shuffle_title),
-                lightContent = true,
-                onClick = onShuffle,
             )
         }
     }
@@ -591,10 +683,10 @@ private fun VideoReelPage(
     haptics: HapticKit,
     shouldPrepare: Boolean,
     isCurrent: Boolean,
+    screenActive: Boolean,
     pageIndex: Int,
     total: Int,
     sessionActionCount: Int,
-    lastAction: SwipeAction?,
     chromeVisible: Boolean,
     muted: Boolean,
     bottomContentPadding: Dp,
@@ -602,6 +694,8 @@ private fun VideoReelPage(
     onFavorite: () -> Unit,
     onDelete: () -> Unit,
     onChromeVisibilityChange: (Boolean) -> Unit,
+    onRestoreActionRail: () -> Unit,
+    onActionRailPositioned: ((Rect) -> Unit)?,
     onMuteChange: (Boolean) -> Unit,
     onUndo: () -> Unit,
 ) {
@@ -622,6 +716,7 @@ private fun VideoReelPage(
                 val renderersFactory = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
                 ExoPlayer.Builder(context, renderersFactory).build().apply {
                     repeatMode = Player.REPEAT_MODE_ONE
+                    setHandleAudioBecomingNoisy(true)
                 }
             }.getOrNull()
         }
@@ -631,28 +726,78 @@ private fun VideoReelPage(
     }
     var shouldPlay by remember(video.id) { mutableStateOf(true) }
     var playbackFailed by remember(video.id) { mutableStateOf(false) }
-    var lastTapMillis by remember(video.id) { mutableStateOf(0L) }
-    var actionOffsetY by remember(video.id) { mutableStateOf(0f) }
-    val localAlbumLabel = stringResource(R.string.video_local_album)
-    val videoInfo = remember(video.id, video.dateTaken, video.duration, video.size, video.folderName, localAlbumLabel) {
-        videoInfoLine(video, localAlbumLabel)
-    }
+    var firstFrameRendered by remember(player) { mutableStateOf(false) }
+    var boosted by remember(player) { mutableStateOf(false) }
+    var speedBeforeHold by remember(player) { mutableStateOf(1f) }
+    val seekFeedback = rememberVideoSeekFeedback(video.id)
     val currentPlaybackUris by rememberUpdatedState(playbackUris)
     val currentPlaybackUriIndex by rememberUpdatedState(playbackUriIndex)
 
+    fun stopBoost() {
+        if (boosted) {
+            boosted = false
+            player?.setPlaybackSpeed(speedBeforeHold)
+        }
+    }
+
+    fun togglePlayback() {
+        if (playbackFailed) {
+            playbackFailed = false
+            playbackUriIndex = 0
+            shouldPlay = true
+            player?.prepare()
+        } else {
+            shouldPlay = !shouldPlay
+        }
+        haptics.tick()
+    }
+
+    fun seekBy(delta: Long): Boolean {
+        val actual = player?.seekVideoBy(delta) ?: return false
+        seekFeedback.show(actual)
+        return actual != 0L
+    }
+
+    val onSingleTap by rememberUpdatedState { togglePlayback() }
+    val onDoubleTap by rememberUpdatedState<(Long) -> Unit> { delta ->
+        if (delta == 0L) {
+            onChromeVisibilityChange(!chromeVisible)
+            haptics.tick()
+        } else if (seekBy(delta)) {
+            haptics.tick()
+        }
+    }
+
     LaunchedEffect(player, playbackUri) {
         if (player != null && playbackUri != Uri.EMPTY) {
+            firstFrameRendered = false
             playbackFailed = false
             player.setMediaItem(MediaItem.fromUri(playbackUri))
             player.prepare()
         }
     }
-    LaunchedEffect(player, muted, isCurrent, shouldPlay) {
-        player?.playWhenReady = isCurrent && shouldPlay
-        player?.volume = 1f
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val lifecycleState by lifecycle.currentStateAsState()
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+        stopBoost()
+        seekFeedback.clear()
+        player?.pause()
+    }
+    val playbackActive = screenActive && isCurrent
+    LaunchedEffect(player, muted, playbackActive, shouldPlay, lifecycleState, playbackFailed) {
+        player?.apply {
+            volume = if (muted) 0f else 1f
+            setAudioAttributes(AudioAttributes.DEFAULT, !muted)
+            playWhenReady = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                playbackActive && shouldPlay && !playbackFailed
+        }
     }
     DisposableEffect(player, playbackSession) {
         val listener = object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                firstFrameRendered = true
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 if (currentPlaybackUriIndex < currentPlaybackUris.lastIndex) {
                     playbackUriIndex = currentPlaybackUriIndex + 1
@@ -677,8 +822,8 @@ private fun VideoReelPage(
         }
     }
 
-    val position by produceState(initialValue = 0L, key1 = player, key2 = isCurrent) {
-        while (player != null && isCurrent) {
+    val position by produceState(initialValue = 0L, key1 = player, key2 = playbackActive) {
+        while (player != null && playbackActive) {
             value = player.currentPosition.coerceAtLeast(0L)
             delay(260)
         }
@@ -698,25 +843,20 @@ private fun VideoReelPage(
     val videoControlsActionLabel = stringResource(R.string.a11y_video_toggle_controls)
     val videoSeekBackActionLabel = stringResource(R.string.a11y_video_seek_back)
     val videoSeekForwardActionLabel = stringResource(R.string.a11y_video_seek_forward)
-
-    val posterContentScale = when (settings.videoDisplayMode) {
-        VideoDisplayMode.IMMERSIVE_CROP -> ContentScale.Crop
-        VideoDisplayMode.FIT_SCREEN -> ContentScale.Fit
-        VideoDisplayMode.FILL_WIDTH -> ContentScale.FillWidth
-    }
+    val animatePage = LocalMorphAnimationsEnabled.current
 
     Box(Modifier.fillMaxSize()) {
-        AsyncImage(
-            model = playbackUri,
-            contentDescription = video.displayName,
-            modifier = Modifier.fillMaxSize(),
-            contentScale = posterContentScale,
-        )
         if (player != null && !playbackFailed) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
-                factory = {
-                    PlayerView(it).apply {
+                factory = { viewContext ->
+                    // The texture participates in the same navigation transform as the Compose chrome.
+                    val view = if (animatePage) {
+                        LayoutInflater.from(viewContext).inflate(R.layout.video_reel_player, null) as PlayerView
+                    } else {
+                        PlayerView(viewContext)
+                    }
+                    view.apply {
                         useController = false
                         setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                         setKeepContentOnPlayerReset(true)
@@ -741,12 +881,21 @@ private fun VideoReelPage(
                     }
                 },
             )
-        } else {
+        }
+        if ((player == null || playbackFailed || !firstFrameRendered) && playbackUri != Uri.EMPTY) {
+            val poster = remember(video, playbackUri) {
+                LocalMediaThumbnail(
+                    uri = playbackUri,
+                    versionKey = "video-reel:" + playbackUri + ":" + video.id + ":" + video.identityEpoch +
+                        ":" + video.generationAdded + ":" + video.dateModified + ":" + video.size,
+                )
+            }
+            // The thumbnail covers the unrendered player surface while the first frame arrives.
             AsyncImage(
-                model = playbackUri,
-                contentDescription = video.displayName,
+                model = poster,
+                contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
-                contentScale = posterContentScale,
+                contentScale = settings.videoDisplayMode.reelContentScale(),
             )
         }
 
@@ -762,15 +911,7 @@ private fun VideoReelPage(
                         CustomAccessibilityAction(
                             label = videoPlaybackActionLabel,
                             action = {
-                                if (playbackFailed) {
-                                    playbackFailed = false
-                                    playbackUriIndex = 0
-                                    shouldPlay = true
-                                    player?.prepare()
-                                } else {
-                                    shouldPlay = !shouldPlay
-                                }
-                                haptics.tick()
+                                togglePlayback()
                                 true
                             },
                         ),
@@ -785,52 +926,36 @@ private fun VideoReelPage(
                         CustomAccessibilityAction(
                             label = videoSeekBackActionLabel,
                             action = {
-                                val target = ((player?.currentPosition ?: position) - 10_000L).coerceAtLeast(0L)
-                                player?.seekTo(target)
-                                haptics.tick()
-                                true
+                                seekBy(-VIDEO_SEEK_STEP_MS).also { if (it) haptics.tick() }
                             },
                         ),
                         CustomAccessibilityAction(
                             label = videoSeekForwardActionLabel,
                             action = {
-                                val target = ((player?.currentPosition ?: position) + 10_000L).coerceAtMost(duration)
-                                player?.seekTo(target)
-                                haptics.tick()
-                                true
+                                seekBy(VIDEO_SEEK_STEP_MS).also { if (it) haptics.tick() }
                             },
                         ),
                     )
                 }
-                .pointerInput(video.id, settings.videoSeekThresholdPx, player, chromeVisible) {
+                .pointerInput(video.id, settings.videoSeekThresholdPx, player, playbackActive, playbackUri) {
+                    if (!playbackActive) return@pointerInput
                     detectReelSurfaceGestures(
                         haptics = haptics,
                         seekThreshold = settings.videoSeekThresholdPx,
-                        onSurfaceTap = onSurfaceTap@{
-                            if (playbackFailed) {
-                                playbackFailed = false
-                                playbackUriIndex = 0
-                                shouldPlay = true
-                                player?.prepare()
-                                haptics.tick()
-                                return@onSurfaceTap
+                        onTap = { onSingleTap() },
+                        onDoubleTap = { onDoubleTap(it) },
+                        onSeekBy = { seekBy(it) },
+                        onSpeedStart = {
+                            if (player?.canBoostPlayback() == true) {
+                                speedBeforeHold = player.playbackParameters.speed
+                                player.setPlaybackSpeed(VIDEO_HOLD_SPEED)
+                                boosted = true
+                                seekFeedback.clear()
+                                haptics.threshold()
                             }
-                            val now = SystemClock.uptimeMillis()
-                            if (now - lastTapMillis < 280L) {
-                                onChromeVisibilityChange(!chromeVisible)
-                                lastTapMillis = 0L
-                            } else {
-                                lastTapMillis = now
-                                shouldPlay = !shouldPlay
-                            }
-                            haptics.tick()
+                            boosted
                         },
-                        onSeekBy = { deltaMillis ->
-                            val target = ((player?.currentPosition ?: position) + deltaMillis).coerceIn(0L, duration)
-                            player?.seekTo(target)
-                        },
-                        onSpeedStart = { player?.setPlaybackSpeed(2f) },
-                        onSpeedEnd = { player?.setPlaybackSpeed(1f) },
+                        onSpeedEnd = ::stopBoost,
                     )
                 }
         )
@@ -871,58 +996,28 @@ private fun VideoReelPage(
                 }
             }
         }
-        if (chromeVisible) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(176.dp)
-                    .align(Alignment.TopCenter)
-                    .background(
-                        androidx.compose.ui.graphics.Brush.verticalGradient(
-                            listOf(
-                                Color.Black.copy(alpha = 0.18f),
-                                Color.Transparent,
-                            )
-                        )
-                    )
-            )
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(236.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        androidx.compose.ui.graphics.Brush.verticalGradient(
-                            listOf(
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.48f),
-                            )
-                        )
-                    )
-            )
-        }
-
-        androidx.compose.animation.AnimatedVisibility(
-            visible = settings.videoShowActionRail,
-            enter = fadeIn() + slideInHorizontally { it / 3 },
-            exit = fadeOut() + slideOutHorizontally { it / 3 },
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 12.dp)
-                .offset { IntOffset(0, actionOffsetY.roundToInt()) }
-                .pointerInput(video.id) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        actionOffsetY = (actionOffsetY + dragAmount.y).coerceIn(-230f, 230f)
-                    }
-                },
-        ) {
+        VideoReelOverlays(
+            video = video,
+            settings = settings,
+            chromeVisible = chromeVisible,
+            bottomContentPadding = bottomContentPadding,
+            progress = { shownProgress },
+            onProgressChange = { value ->
+                draggingProgress = value
+                player?.seekTo((duration.toFloat() * value).toLong().coerceIn(0L, duration))
+            },
+            onProgressChangeFinished = {
+                haptics.tick()
+                draggingProgress = null
+            },
+            onRestoreActionRail = onRestoreActionRail,
+            onActionRailPositioned = onActionRailPositioned,
+        ) { horizontal ->
             ReelActionRail(
                 muted = muted,
                 displayMode = settings.videoDisplayMode,
                 chromeVisible = chromeVisible,
                 sessionActionCount = sessionActionCount,
-                lastAction = lastAction,
                 onToggleChrome = {
                     haptics.tick()
                     onChromeVisibilityChange(!chromeVisible)
@@ -936,53 +1031,190 @@ private fun VideoReelPage(
                 onDelete = onDelete,
                 onUndo = onUndo,
                 onShare = { haptics.tick(); shareVideo(context, video) },
-                modifier = Modifier.width(58.dp),
+                horizontal = horizontal,
             )
         }
+        if (isCurrent) {
+            VideoGestureFeedback(boosted, seekFeedback.delta, Modifier
+                .statusBarsPadding()
+                .padding(top = if (boosted && chromeVisible && settings.videoShowTopBar) 56.dp else 0.dp,
+                    end = if (!boosted && seekFeedback.delta > 0 && settings.videoShowActionRail) {
+                        ReelRailWidth + ReelRailEndPadding
+                    } else 0.dp))
+        }
+    }
+}
 
-        androidx.compose.animation.AnimatedVisibility(
-            visible = settings.videoShowInfoPanel || settings.videoShowProgressBar,
-            enter = fadeIn() + slideInVertically { it / 5 },
-            exit = fadeOut() + slideOutVertically { it / 5 },
-            modifier = Modifier.align(Alignment.BottomStart),
-        ) {
-            Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = bottomContentPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (settings.videoShowInfoPanel) {
-                    Column {
-                        Text(
-                            if (chromeVisible) video.folderName.ifBlank { localAlbumLabel } else simpleAgeLabel(video.dateTaken),
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.Black,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+internal fun videoReelViewport(
+    displayMode: VideoDisplayMode,
+    isMediumOrExpanded: Boolean,
+    isExpanded: Boolean,
+): Modifier = when {
+    displayMode != VideoDisplayMode.IMMERSIVE_CROP -> Modifier.fillMaxSize()
+    isExpanded -> Modifier.widthIn(max = 860.dp).fillMaxSize()
+    isMediumOrExpanded -> Modifier.widthIn(max = 680.dp).fillMaxSize()
+    else -> Modifier.fillMaxSize()
+}
+
+internal val VideoReelDockContentPadding = 112.dp
+
+internal fun VideoDisplayMode.reelContentScale(): ContentScale = when (this) {
+    VideoDisplayMode.IMMERSIVE_CROP -> ContentScale.Crop
+    VideoDisplayMode.FIT_SCREEN -> ContentScale.Fit
+    VideoDisplayMode.FILL_WIDTH -> ContentScale.FillWidth
+}
+
+@Composable
+internal fun BoxScope.VideoReelOverlays(
+    video: VideoEntity,
+    settings: AppSettings,
+    chromeVisible: Boolean,
+    bottomContentPadding: Dp,
+    progress: () -> Float,
+    onProgressChange: (Float) -> Unit,
+    onProgressChangeFinished: () -> Unit,
+    onRestoreActionRail: () -> Unit,
+    enableRailDragging: Boolean = true,
+    onActionRailPositioned: ((Rect) -> Unit)? = null,
+    onInfoClick: (() -> Unit)? = null,
+    actionRail: @Composable (Boolean) -> Unit,
+) {
+    val localAlbumLabel = stringResource(R.string.video_local_album)
+    val videoInfo = remember(video.id, video.dateTaken, video.duration, video.size, video.folderName, localAlbumLabel) {
+        videoInfoLine(video, localAlbumLabel)
+    }
+
+    if (chromeVisible) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(176.dp)
+                .align(Alignment.TopCenter)
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(
+                            Color.Black.copy(alpha = 0.18f),
+                            Color.Transparent,
                         )
-                        androidx.compose.animation.AnimatedVisibility(visible = chromeVisible) {
-                            Text(
-                                videoInfo,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = Color.White.copy(alpha = 0.72f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-                if (settings.videoShowProgressBar && chromeVisible) {
-                    ThinVideoScrubber(
-                        progress = shownProgress,
-                        onValueChange = { value ->
-                            draggingProgress = value
-                            player?.seekTo((duration.toFloat() * value).toLong().coerceIn(0L, duration))
-                        },
-                        onValueChangeFinished = {
-                            haptics.tick()
-                            draggingProgress = null
-                        },
-                        modifier = Modifier.fillMaxWidth(),
+                    )
+                )
+        )
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(236.dp)
+                .align(Alignment.BottomCenter)
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.48f),
+                        )
+                    )
+                )
+        )
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val labelHeight = with(LocalDensity.current) { MaterialTheme.typography.labelSmall.lineHeight.toDp() }
+        val actionHeight = maxOf(ReelRailTouchSize, ReelRailIconSize + labelHeight + ReelRailItemPadding * 3)
+        val railBottomPadding = bottomContentPadding + ReelRailProgressClearance
+        val horizontalRail = maxHeight < railBottomPadding + ReelRailHeaderClearance + actionHeight * ReelRailActionCount
+        val rail: @Composable (Modifier) -> Unit = { railModifier ->
+            androidx.compose.animation.AnimatedContent(
+                targetState = settings.videoShowActionRail,
+                transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(130)) },
+                contentAlignment = Alignment.CenterEnd,
+                modifier = railModifier.then(
+                    if (onActionRailPositioned != null) {
+                        Modifier.onGloballyPositioned { onActionRailPositioned(it.boundsInRoot()) }
+                    } else Modifier,
+                ),
+                label = "video_action_rail",
+            ) { showRail ->
+                if (showRail) {
+                    actionRail(horizontalRail)
+                } else {
+                    KeepixRoundButton(
+                        icon = Icons.Rounded.Visibility,
+                        contentDescription = stringResource(R.string.video_restore_action_rail),
+                        buttonSize = ReelRailTouchSize,
+                        onClick = onRestoreActionRail,
                     )
                 }
             }
+        }
+
+        Column(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                .padding(start = 18.dp, end = 18.dp, bottom = bottomContentPadding),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (horizontalRail) rail(Modifier.align(Alignment.End))
+            androidx.compose.animation.AnimatedVisibility(
+                visible = settings.videoShowInfoPanel,
+                enter = fadeIn() + expandVertically(expandFrom = Alignment.Bottom),
+                exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Bottom),
+            ) {
+                Column(
+                    Modifier.fillMaxWidth()
+                        .padding(end = if (horizontalRail) 0.dp else ReelRailWidth + 4.dp)
+                        .then(if (onInfoClick != null) Modifier.clickable(onClick = onInfoClick) else Modifier),
+                ) {
+                    Text(
+                        if (chromeVisible) video.folderName.ifBlank { localAlbumLabel } else simpleAgeLabel(video.dateTaken),
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = Color.White,
+                        fontWeight = FontWeight.Black,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    androidx.compose.animation.AnimatedVisibility(visible = chromeVisible) {
+                        Text(
+                            videoInfo,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = settings.videoShowProgressBar && chromeVisible,
+                enter = fadeIn(tween(160)) + expandVertically(tween(200)),
+                exit = fadeOut(tween(140)) + shrinkVertically(tween(200)),
+            ) {
+                ThinVideoScrubber(
+                    progress = progress(),
+                    onValueChange = onProgressChange,
+                    onValueChangeFinished = onProgressChangeFinished,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        if (!horizontalRail) {
+            val railDragRoom = with(LocalDensity.current) {
+                (maxHeight - railBottomPadding - ReelRailHeaderClearance).coerceAtLeast(0.dp).toPx()
+            }
+            val railHeight = remember { mutableIntStateOf(0) }
+            val railOffset = remember(video.id) { mutableFloatStateOf(0f) }
+            fun minOffset() = (railHeight.intValue - railDragRoom).coerceAtMost(0f)
+            val dragModifier = if (enableRailDragging && settings.videoShowActionRail) {
+                Modifier.offset { IntOffset(0, railOffset.floatValue.coerceIn(minOffset(), 0f).roundToInt()) }
+                    .onSizeChanged { railHeight.intValue = it.height }
+                    .pointerInput(video.id, railDragRoom) {
+                        detectVerticalDragGestures { _, delta ->
+                            railOffset.floatValue = (railOffset.floatValue.coerceIn(minOffset(), 0f) + delta)
+                                .coerceIn(minOffset(), 0f)
+                        }
+                    }
+            } else Modifier
+            rail(
+                Modifier.align(Alignment.BottomEnd)
+                    .padding(end = ReelRailEndPadding, bottom = railBottomPadding)
+                    .then(dragModifier),
+            )
         }
     }
 }
@@ -1112,12 +1344,11 @@ private fun detailedVideoDate(timeMillis: Long): String? {
 }
 
 @Composable
-private fun ReelActionRail(
+internal fun ReelActionRail(
     muted: Boolean,
     displayMode: VideoDisplayMode,
     chromeVisible: Boolean,
     sessionActionCount: Int,
-    lastAction: SwipeAction?,
     onToggleChrome: () -> Unit,
     onMute: () -> Unit,
     onToggleDisplayMode: () -> Unit,
@@ -1125,188 +1356,212 @@ private fun ReelActionRail(
     onDelete: () -> Unit,
     onUndo: () -> Unit,
     onShare: () -> Unit,
+    horizontal: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(999.dp),
-        color = Color.Black.copy(alpha = 0.16f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f)),
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 5.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            ReelUndoButton(
-                count = sessionActionCount,
-                onClick = onUndo,
-            )
-            ReelRailButton(if (chromeVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, stringResource(if (chromeVisible) R.string.video_action_hide else R.string.video_action_show), onToggleChrome)
-            VideoDisplayModeRailButton(displayMode, onToggleDisplayMode)
-            ReelRailButton(if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp, stringResource(if (muted) R.string.video_action_mute else R.string.video_action_sound), onMute)
-            ReelRailButton(Icons.Rounded.FavoriteBorder, stringResource(R.string.swipe_action_favorite), onFavorite)
-            ReelRailButton(Icons.Rounded.Delete, stringResource(R.string.swipe_action_delete), onDelete)
-            ReelRailButton(Icons.Rounded.Share, stringResource(R.string.a11y_share), onShare)
-        }
+    var menuOpen by remember { mutableStateOf(false) }
+    fun selectAction(action: () -> Unit) {
+        menuOpen = false
+        action()
     }
-}
 
-@Composable
-private fun VideoDisplayModeRailButton(displayMode: VideoDisplayMode, onClick: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Surface(
-            modifier = Modifier.size(44.dp).focusable(),
-            shape = RoundedCornerShape(999.dp),
-            color = Color.White.copy(alpha = 0.12f),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-            onClick = onClick,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    Icons.Rounded.AspectRatio,
-                    contentDescription = stringResource(R.string.video_display_mode_quick_action, stringResource(displayMode.labelRes)),
-                    modifier = Modifier.size(22.dp),
-                    tint = Color.White,
-                )
+    val actions: @Composable () -> Unit = {
+        ReelRailButton(
+            Icons.Rounded.FavoriteBorder,
+            stringResource(R.string.swipe_action_favorite),
+            onClick = onFavorite,
+        )
+        ReelRailButton(Icons.Rounded.Delete, stringResource(R.string.swipe_action_delete), onClick = onDelete)
+        ReelRailButton(Icons.Rounded.Share, stringResource(R.string.a11y_share), onClick = onShare)
+        Box {
+            ReelRailButton(
+                Icons.Rounded.MoreHoriz,
+                stringResource(R.string.video_action_more),
+                description = stringResource(R.string.a11y_more_actions),
+                onClick = { menuOpen = true },
+            )
+            KanlemeTheme(themeMode = ThemeMode.DARK) {
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.a11y_back_to_previous_video)) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Undo, null) },
+                        trailingIcon = { Text(sessionActionCount.toString()) },
+                        onClick = { selectAction(onUndo) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(if (muted) R.string.video_action_sound else R.string.video_action_mute)) },
+                        leadingIcon = {
+                            Icon(
+                                if (muted) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                                null,
+                            )
+                        },
+                        onClick = { selectAction(onMute) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.settings_video_display_ratio)) },
+                        leadingIcon = { Icon(Icons.Rounded.AspectRatio, null) },
+                        trailingIcon = { Text(stringResource(displayMode.compactLabelRes)) },
+                        onClick = { selectAction(onToggleDisplayMode) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(if (chromeVisible) R.string.video_action_hide else R.string.video_action_show)) },
+                        leadingIcon = { Icon(if (chromeVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null) },
+                        onClick = { selectAction(onToggleChrome) },
+                    )
+                }
             }
         }
-        Text(
-            stringResource(displayMode.compactLabelRes),
-            style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.90f),
-            maxLines = 1,
-        )
     }
-}
-
-@Composable
-private fun ReelUndoButton(
-    count: Int,
-    onClick: () -> Unit,
-) {
-    Surface(
-        modifier = Modifier.size(44.dp),
-        shape = RoundedCornerShape(999.dp),
-        color = Color.White.copy(alpha = 0.12f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-        onClick = onClick,
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Text(
-                count.toString(),
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
-                fontWeight = FontWeight.Black,
-                maxLines = 1,
-            )
-            Icon(
-                Icons.AutoMirrored.Rounded.Undo,
-                contentDescription = stringResource(R.string.a11y_back_to_previous_video),
-                modifier = Modifier.size(13.dp),
-                tint = Color.White.copy(alpha = 0.90f),
-            )
-        }
+    if (horizontal) {
+        Row(modifier, verticalAlignment = Alignment.CenterVertically) { actions() }
+    } else {
+        Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) { actions() }
     }
 }
 
 @Composable
 private fun ReelRailButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
+    description: String = label,
     onClick: () -> Unit,
-    badge: String? = null,
 ) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box {
-            Surface(
-                modifier = Modifier.size(44.dp).focusable(),
-                shape = RoundedCornerShape(999.dp),
-                color = Color.White.copy(alpha = 0.12f),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-                onClick = onClick,
-            ) {
-                Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(22.dp)) }
-            }
-            if (badge != null) {
-                Surface(
-                    modifier = Modifier.align(Alignment.TopEnd),
-                    shape = RoundedCornerShape(999.dp),
-                    color = Color(0xFFE66A6A),
-                ) { Text(badge, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp), color = Color.White, style = MaterialTheme.typography.labelSmall) }
+    Column(
+        modifier = Modifier.width(ReelRailWidth).heightIn(min = ReelRailTouchSize)
+            .clip(RoundedCornerShape(14.dp))
+            .semantics { contentDescription = description }
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(vertical = ReelRailItemPadding),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(ReelRailItemPadding, Alignment.CenterVertically),
+    ) {
+        Surface(
+            modifier = Modifier.size(ReelRailIconSize),
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.42f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+            contentColor = Color.White,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(19.dp))
             }
         }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(shadow = Shadow(Color.Black, Offset(0f, 2f), 4f)),
+            color = Color.White,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.clearAndSetSemantics {},
+        )
     }
 }
+
+private enum class ReelGesture { Tap, Horizontal, Cancelled }
 
 private suspend fun PointerInputScope.detectReelSurfaceGestures(
     haptics: HapticKit,
     seekThreshold: Float,
-    onSurfaceTap: () -> Unit,
-    onSeekBy: (Long) -> Unit,
-    onSpeedStart: () -> Unit,
+    onTap: () -> Unit,
+    onDoubleTap: (Long) -> Unit,
+    onSeekBy: (Long) -> Boolean,
+    onSpeedStart: () -> Boolean,
     onSpeedEnd: () -> Unit,
-) {
+) = coroutineScope {
+    var pendingTap: Job? = null
+    var previousTapTime = 0L
+    var previousTapX = 0f
+
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
-        var horizontalMode = false
-        var longPressed = false
-        var totalX = 0f
-        var totalY = 0f
-        var thresholdFired = false
-        var speedStarted = false
         val slop = viewConfiguration.touchSlop
-        val longPressTimeout = viewConfiguration.longPressTimeoutMillis
-
-        while (true) {
-            val event = awaitPointerEvent()
-            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-            if (change.changedToUpIgnoreConsumed()) break
-
-            val delta = change.positionChange()
-            if (delta.x != 0f || delta.y != 0f) {
-                totalX += delta.x
-                totalY += delta.y
+        var change = down
+        var recognized: ReelGesture? = null
+        val gesture = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+            while (recognized == null) {
+                val event = awaitPointerEvent()
+                change = event.changes.firstOrNull { it.id == down.id } ?: break
+                val delta = change.position - down.position
+                recognized = when {
+                    change.isConsumed || event.changes.count { it.pressed } > 1 -> ReelGesture.Cancelled
+                    change.changedToUpIgnoreConsumed() -> ReelGesture.Tap
+                    abs(delta.x) > slop && abs(delta.x) > abs(delta.y) * 1.35f -> ReelGesture.Horizontal
+                    abs(delta.y) > slop -> ReelGesture.Cancelled
+                    else -> null
+                }
+                if (recognized == null) {
+                    awaitPointerEvent(PointerEventPass.Final)
+                    if (change.isConsumed) recognized = ReelGesture.Cancelled
+                }
             }
+            recognized ?: ReelGesture.Cancelled
+        }
 
-            val elapsed = change.uptimeMillis - down.uptimeMillis
-            if (!horizontalMode && !longPressed && abs(totalX) < slop && abs(totalY) < slop && elapsed >= longPressTimeout) {
-                longPressed = true
-                speedStarted = true
-                haptics.threshold()
-                onSpeedStart()
-            }
-
-            if (delta.x != 0f || delta.y != 0f) {
-                if (!horizontalMode && !longPressed) {
-                    if (abs(totalX) > slop || abs(totalY) > slop) {
-                        if (abs(totalX) > abs(totalY) * 1.35f) {
-                            horizontalMode = true
-                            haptics.tick()
-                            change.consume()
-                        } else {
-                            break
-                        }
+        when (gesture) {
+            ReelGesture.Tap -> {
+                val tapTime = change.uptimeMillis
+                val tapX = change.position.x
+                if (pendingTap?.isActive == true &&
+                    tapTime - previousTapTime <= viewConfiguration.doubleTapTimeoutMillis &&
+                    abs(tapX - previousTapX) <= slop * 6f
+                ) {
+                    pendingTap?.cancel()
+                    pendingTap = null
+                    onDoubleTap(videoDoubleTapSeek(tapX, size.width.toFloat()))
+                } else {
+                    if (pendingTap?.isActive == true) {
+                        pendingTap?.cancel()
+                        onTap()
                     }
-                } else if (horizontalMode) {
-                    if (!thresholdFired && abs(totalX) > seekThreshold) {
-                        thresholdFired = true
+                    previousTapTime = tapTime
+                    previousTapX = tapX
+                    pendingTap = launch {
+                        delay(viewConfiguration.doubleTapTimeoutMillis)
+                        onTap()
+                    }
+                }
+            }
+            ReelGesture.Horizontal -> {
+                pendingTap?.cancel()
+                change.consume()
+                haptics.tick()
+                var thresholdReached = false
+                while (true) {
+                    val event = awaitPointerEvent()
+                    change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (change.isConsumed || event.changes.count { it.pressed } > 1) break
+                    val dx = change.position.x - down.position.x
+                    if (!thresholdReached && abs(dx) > seekThreshold) {
+                        thresholdReached = true
                         haptics.threshold()
                     }
                     change.consume()
+                    if (!change.pressed) {
+                        if (abs(dx) > seekThreshold && onSeekBy((dx * 80f).toLong())) haptics.success()
+                        break
+                    }
                 }
             }
-        }
-
-        if (speedStarted) onSpeedEnd()
-
-        if (horizontalMode) {
-            if (abs(totalX) > seekThreshold) {
-                onSeekBy((totalX * 80f).toLong())
-                haptics.success()
+            null -> {
+                pendingTap?.cancel()
+                if (onSpeedStart()) {
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (change.isConsumed || !change.pressed || event.changes.count { it.pressed } > 1 ||
+                                abs(change.position.y - down.position.y) > slop
+                            ) break
+                            change.consume()
+                        }
+                    } finally {
+                        onSpeedEnd()
+                    }
+                }
             }
-        } else if (!longPressed && abs(totalX) < slop && abs(totalY) < slop) {
-            onSurfaceTap()
+            ReelGesture.Cancelled -> pendingTap?.cancel()
         }
     }
 }

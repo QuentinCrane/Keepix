@@ -125,8 +125,6 @@ fun CleanHomeScreen(
 ) {
     val dashboard by viewModel.dashboard.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val recentlyAddedPhotos by viewModel.recentlyAddedPhotos.collectAsStateWithLifecycle()
-    val recentVideos by viewModel.recentVideos.collectAsStateWithLifecycle()
     val todayInHistoryPhotos by viewModel.todayInHistoryPhotos.collectAsStateWithLifecycle()
     val todayInHistoryVideos by viewModel.todayInHistoryVideos.collectAsStateWithLifecycle()
     val photoDeck by viewModel.photoDeck.collectAsStateWithLifecycle()
@@ -154,7 +152,6 @@ fun CleanHomeScreen(
     var hasBeenActive by rememberSaveable { mutableStateOf(false) }
     var animateDeckEntry by rememberSaveable { mutableStateOf(false) }
     var lastEmptyPhotoPreviewReloadKey by remember { mutableStateOf<Any?>(null) }
-    var lastPhotoQueuePrepareKey by remember { mutableStateOf<Any?>(null) }
     LaunchedEffect(isActive) {
         if (isActive) {
             animateDeckEntry = !hasBeenActive
@@ -181,29 +178,16 @@ fun CleanHomeScreen(
         settings.excludedFolderPaths,
         dashboard.photoCount,
         dashboard.processedPhotoCount,
-        photoDeckMatchesCurrentScope,
-        photoDeck.size,
-        photoDeckPreparing,
         photoDeckPreviewReady,
         photoDeckPreview.size,
         organizerScopesReady,
+        mediaLibraryRefreshing,
+        isActive,
     ) {
-        if (!organizerScopesReady) return@LaunchedEffect
-        val prepareKey = photoScope to (dashboard.photoCount to dashboard.processedPhotoCount)
-        if (
-            dashboard.processedPhotoCount < dashboard.photoCount &&
-            (!photoDeckMatchesCurrentScope || photoDeck.isEmpty()) &&
-            lastPhotoQueuePrepareKey != prepareKey
-        ) {
-            lastPhotoQueuePrepareKey = prepareKey
-            viewModel.preparePhotoHomeQueue(photoScope)
-        }
-        if (photoDeck.isNotEmpty() && photoDeckMatchesCurrentScope) {
-            lastPhotoQueuePrepareKey = null
-        }
+        if (!isActive || !organizerScopesReady) return@LaunchedEffect
         val reloadKey = photoScope to (dashboard.photoCount to dashboard.processedPhotoCount)
         if (
-            photoDeckPreviewReady &&
+            !mediaLibraryRefreshing && photoDeckPreviewReady &&
             photoDeckPreview.isEmpty() &&
             dashboard.processedPhotoCount < dashboard.photoCount &&
             lastEmptyPhotoPreviewReloadKey != reloadKey
@@ -349,7 +333,7 @@ private fun DailyReportDialog(
             contentAlignment = Alignment.Center,
         ) {
             Surface(
-                modifier = Modifier.fillMaxWidth().widthIn(max = 420.dp),
+                modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
                 shape = RoundedCornerShape(34.dp),
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
                 contentColor = MaterialTheme.colorScheme.onSurface,

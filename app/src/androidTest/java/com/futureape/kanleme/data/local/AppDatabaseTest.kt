@@ -132,6 +132,7 @@ class AppDatabaseTest {
 
     @Test
     fun retentionRemovesOnlyOldUndoneOperations() = runBlocking {
+        database.photoDao().upsertAll(listOf(photo(77L, "kept.jpg").copy(id = 77L, processingStatus = KEPT)))
         val oldUndoneId = database.operationDao().insert(
             operation(createdAt = 1_000L, isUndone = true),
         )
@@ -179,6 +180,7 @@ class AppDatabaseTest {
 
     @Test
     fun operationHistoryProvidesOneUndoableRecordUntilConsumed() = runBlocking {
+        database.photoDao().upsertAll(listOf(photo(77L, "kept.jpg").copy(id = 77L, processingStatus = KEPT)))
         val operationId = database.operationDao().insert(
             OperationHistoryEntity(
                 mediaId = 77L,
@@ -192,9 +194,83 @@ class AppDatabaseTest {
         )
 
         assertEquals(operationId, database.operationDao().undoableById(operationId)?.id)
-        database.operationDao().markUndone(operationId)
+        assertEquals(1, database.operationDao().markUndone(operationId))
+        assertEquals(0, database.operationDao().markUndone(operationId))
         assertNull(database.operationDao().undoableById(operationId))
         assertNull(database.operationDao().lastUndoable("photo"))
+    }
+
+    @Test
+    fun permanentlyDeletedOrPermissionHiddenMediaCannotBeUndone() = runBlocking {
+        val photo = photo(77L, "trashed.jpg").copy(id = 77L, deletionStatus = DeletionStatus.PENDING)
+        database.photoDao().upsertAll(listOf(photo))
+        val undo = database.operationDao().insert(
+            OperationHistoryEntity(
+                mediaId = photo.id,
+                mediaType = "photo",
+                previousProcessingStatus = ProcessingStatus.UNPROCESSED,
+                previousDeletionStatus = DeletionStatus.NONE,
+                newProcessingStatus = ProcessingStatus.UNPROCESSED,
+                newDeletionStatus = DeletionStatus.PENDING,
+                action = "Delete",
+            ),
+        )
+
+        assertEquals(undo, database.operationDao().undoableById(undo)?.id)
+        database.photoDao().hideForLimitedAccess()
+        assertNull(database.operationDao().undoableById(undo))
+        database.photoDao().upsertAll(listOf(photo.copy(deletionStatus = DeletionStatus.DELETED)))
+        assertNull(database.operationDao().undoableById(undo))
+    }
+
+    @Test
+    fun updatingPhotosRetainsFingerprintsAndHidingAMemberRemovesTheGroupFromVisibility() = runBlocking {
+        val first = photo(81L, "first.jpg").copy(id = 81L)
+        val second = photo(82L, "second.jpg").copy(id = 82L)
+        database.photoDao().upsertAll(listOf(first, second))
+        val similar = database.similarDao()
+        val fingerprint = PhotoFingerprintEntity(
+            photoId = first.id, pHash = 1L, dHash = 2L, pHashPrefix = 1L,
+            qualityScore = 1.0, sharpness = 1.0, exposure = 1.0, computedAt = 123L,
+        )
+        similar.upsertFingerprints(listOf(fingerprint))
+        similar.upsertGroups(listOf(SimilarGroupEntity("pair", first.id, "similar", 0.95, 123L, 123L)))
+        similar.upsertGroupPhotos(listOf(
+            SimilarGroupPhotoEntity("pair", first.id, 1.0, isBest = true),
+            SimilarGroupPhotoEntity("pair", second.id, 0.95),
+        ))
+
+        database.photoDao().upsertAll(listOf(first.copy(displayName = "renamed.jpg")))
+        assertEquals(listOf(fingerprint), similar.fingerprintsByPhotoIds(listOf(first.id)))
+        assertEquals(listOf("pair"), similar.observeGroups().first().map { it.id })
+        database.photoDao().upsertAll(listOf(second.copy(accessVisible = false)))
+        assertTrue(similar.observeGroups().first().isEmpty())
+        assertEquals(listOf(first.id), similar.groupPhotoEntities("pair").map { it.id })
+    }
+
+    @Test
+    fun videoDeckTodayFilterSkipsOtherDaysAndTheCurrentYear() = runBlocking {
+        fun date(year: Int, day: Int) = Calendar.getInstance().apply {
+            clear()
+            set(year, Calendar.NOVEMBER, day, 12, 0)
+        }.timeInMillis
+        fun video(id: Long, taken: Long) = VideoEntity(
+            mediaStoreId = id, uri = "content://media/external/video/media/" + id,
+            displayName = "video-" + id + ".mp4", size = 1L, duration = 10L, dateTaken = taken,
+            dateAdded = taken / 1_000, dateModified = taken / 1_000,
+            folderPath = "Movies/Test/", folderName = "Test", mimeType = "video/mp4", width = 24, height = 24,
+        )
+        database.videoDao().upsertAll(listOf(
+            video(101L, date(2026, 29)),
+            video(102L, date(2025, 28)),
+            video(103L, date(2025, 29)),
+        ))
+        val videos = database.videoDao().nextFilteredBatch(
+            folderPath = null, startMillis = null, endMillis = null,
+            multiMonthEnabled = false, monthTokens = listOf(""), randomOrder = false, randomSeed = 1L,
+            todayOnly = true, now = date(2026, 29), limit = 5,
+        )
+        assertEquals(listOf(103L), videos.map { it.mediaStoreId })
     }
 
     @Test

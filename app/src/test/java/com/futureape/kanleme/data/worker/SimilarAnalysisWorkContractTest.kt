@@ -1,6 +1,7 @@
 package com.futureape.kanleme.data.worker
 
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ListenableWorker.Result
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -23,5 +24,13 @@ class SimilarAnalysisWorkContractTest {
         assertFalse(spec.requiresDeviceIdle)
         assertEquals(ExistingWorkPolicy.REPLACE, spec.existingWorkPolicy)
         assertEquals(30L, spec.backoffSeconds)
+    }
+
+    @Test
+    fun repeatedFailuresStopAtTheConfiguredRetryLimit() {
+        val limit = SimilarAnalysisWorkContract.MAX_RETRY_ATTEMPTS
+        assertEquals(Result.retry(), SimilarAnalysisWorkContract.retryOrFailure(limit - 1))
+        assertEquals(Result.failure(), SimilarAnalysisWorkContract.retryOrFailure(limit))
+        assertEquals(Result.failure(), SimilarAnalysisWorkContract.retryOrFailure(limit + 1))
     }
 }

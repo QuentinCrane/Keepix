@@ -24,7 +24,7 @@ fun AppSettings.toPhotoCleanDisplayOptions(): PhotoCleanDisplayOptions =
     PhotoCleanDisplayOptions(
         showTopBar = photoShowTopBar,
         showFilterChips = photoShowFilterChips,
-        showFolderChips = photoShowFolderChips,
+        showFolderChips = photoShowFolderChips && autoMoveOnKeepFavorite,
         showActionRail = photoShowActionRail,
         showInfoBar = photoShowInfoBar,
         showGestureHint = photoShowGestureHint,

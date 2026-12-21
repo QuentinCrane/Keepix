@@ -25,9 +25,12 @@ class MainActivity : ComponentActivity() {
         StartupTrace.section("kanleme.activity.onCreate") {
             enableEdgeToEdge()
             super.onCreate(savedInstanceState)
-            // A configuration change recreates the Activity with the original shortcut Intent.
-            // Replaying it would unexpectedly navigate away from the restored destination.
-            if (savedInstanceState == null) handleShortcutIntent(intent)
+            if (savedInstanceState == null) {
+                handleShortcutIntent(intent)
+            } else {
+                shortcutTarget = savedInstanceState.getString(STATE_SHORTCUT_TARGET)
+                shortcutNonce = savedInstanceState.getLong(STATE_SHORTCUT_NONCE)
+            }
             setContent {
                 val viewModel: KanlemeViewModel = hiltViewModel()
                 val settings = viewModel.settings.collectAsStateWithLifecycle().value
@@ -36,10 +39,19 @@ class MainActivity : ComponentActivity() {
                         initialShortcutTarget = shortcutTarget,
                         shortcutNonce = shortcutNonce,
                         viewModel = viewModel,
+                        onShortcutHandled = { nonce ->
+                            if (nonce == shortcutNonce) shortcutTarget = null
+                        },
                     )
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString(STATE_SHORTCUT_TARGET, shortcutTarget)
+        outState.putLong(STATE_SHORTCUT_NONCE, shortcutNonce)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -62,5 +74,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val ACTION_CLEAN = "com.futureape.kanleme.ACTION_CLEAN"
         const val EXTRA_SHORTCUT_TARGET = "shortcut_target"
+        private const val STATE_SHORTCUT_TARGET = "pendingShortcutTarget"
+        private const val STATE_SHORTCUT_NONCE = "pendingShortcutNonce"
     }
 }

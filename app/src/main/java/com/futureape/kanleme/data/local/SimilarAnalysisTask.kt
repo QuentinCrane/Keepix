@@ -26,7 +26,7 @@ object SimilarAnalysisTaskStatus {
 
 object SimilarAnalysisContract {
     const val TASK_ID = 1
-    const val ALGORITHM_VERSION = 1
+    const val ALGORITHM_VERSION = 2
     const val DEFAULT_LIMIT = 3_600
     const val PAGE_SIZE = 24
     const val SQLITE_ID_QUERY_CHUNK = 900

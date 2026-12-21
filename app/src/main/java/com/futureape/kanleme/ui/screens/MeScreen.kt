@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -87,45 +88,16 @@ fun MeScreen(
                 )
             )
     ) {
-        AdaptiveCenter(maxWidth = 760.dp) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = 22.dp,
-                    end = 22.dp,
-                    top = 46.dp,
-                    bottom = contentPadding.calculateBottomPadding(),
-                ),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            stringResource(R.string.me_title),
-                            style = MaterialTheme.typography.headlineLarge,
-                            color = Color.White,
-                            fontWeight = FontWeight.Black,
-                        )
-                        RoundIconSurface(
-                            icon = Icons.Rounded.Settings,
-                            contentDescription = stringResource(R.string.a11y_settings),
-                            onClick = onSettings,
-                        )
-                    }
-                }
-
-                item {
+        AdaptiveCenter(maxWidth = 1176.dp) {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val split = maxWidth >= 800.dp
+                val usage: @Composable () -> Unit = {
                     UsageHeroCard(
                         dashboard = dashboard,
                         onRefresh = { viewModel.refreshLibrary() },
                     )
                 }
-
-                item {
+                val stats: @Composable () -> Unit = {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         MediaStatCard(
                             icon = Icons.Rounded.Image,
@@ -153,8 +125,7 @@ fun MeScreen(
                         )
                     }
                 }
-
-                item {
+                val destinations: @Composable () -> Unit = {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         ProfileRow(
                             icon = Icons.Rounded.FavoriteBorder,
@@ -184,6 +155,51 @@ fun MeScreen(
                             accent = Color(0xFF86A7FF),
                             onClick = onAdvanced,
                         )
+                    }
+                }
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 22.dp,
+                        end = 22.dp,
+                        top = 46.dp,
+                        bottom = contentPadding.calculateBottomPadding(),
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                stringResource(R.string.me_title),
+                                style = MaterialTheme.typography.headlineLarge,
+                                color = Color.White,
+                                fontWeight = FontWeight.Black,
+                            )
+                            RoundIconSurface(
+                                icon = Icons.Rounded.Settings,
+                                contentDescription = stringResource(R.string.a11y_settings),
+                                onClick = onSettings,
+                            )
+                        }
+                    }
+                    if (split) {
+                        item {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                                Column(Modifier.weight(1.2f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    usage()
+                                    stats()
+                                }
+                                Box(Modifier.weight(1f)) { destinations() }
+                            }
+                        }
+                    } else {
+                        item { usage() }
+                        item { stats() }
+                        item { destinations() }
                     }
                 }
             }

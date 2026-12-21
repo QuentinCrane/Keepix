@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Shuffle
@@ -23,6 +24,7 @@ import com.futureape.kanleme.ui.components.morphAnchor
 fun AdvancedFeaturesScreen(
     onBack: () -> Unit,
     onPhotos: () -> Unit,
+    onSimilar: () -> Unit,
     onVideos: () -> Unit,
     onRandomVideos: () -> Unit,
     onLicenses: () -> Unit,
@@ -69,6 +71,14 @@ fun AdvancedFeaturesScreen(
                             subtitle = stringResource(R.string.advanced_photo_subtitle),
                             accent = ProfileScreenAccent,
                             onClick = onPhotos,
+                        )
+                        AdvancedFeatureRow(
+                            key = "advanced-similar-photos",
+                            icon = Icons.Rounded.Collections,
+                            title = stringResource(R.string.similar_review_title),
+                            subtitle = stringResource(R.string.similar_review_description),
+                            accent = ProfileScreenAccent,
+                            onClick = onSimilar,
                         )
                     }
                 }

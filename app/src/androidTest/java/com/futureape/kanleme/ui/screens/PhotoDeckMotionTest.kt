@@ -6,8 +6,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
@@ -19,9 +24,12 @@ import com.futureape.kanleme.data.settings.HapticLevel
 import com.futureape.kanleme.ui.theme.KanlemeTheme
 import com.futureape.kanleme.ui.util.rememberHapticKit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.time.LocalDate
+import java.time.ZoneId
 
 @RunWith(AndroidJUnit4::class)
 class PhotoDeckMotionTest {
@@ -64,8 +72,103 @@ class PhotoDeckMotionTest {
             assertEquals(listOf(1L to SwipeAction.Keep), actions)
             assertEquals(2L, photos.value.first().id)
         }
+        composeRule.mainClock.advanceTimeBy(64)
+        val promoted = composeRule.onNodeWithContentDescription("Fixture 2")
+        val firstBounds = promoted.fetchSemanticsNode().boundsInRoot
         composeRule.mainClock.advanceTimeBy(400)
+        val settledBounds = promoted.fetchSemanticsNode().boundsInRoot
+        assertTrue("Card width should grow from $firstBounds to $settledBounds", settledBounds.width > firstBounds.width)
+        assertTrue("Card should rise from $firstBounds to $settledBounds", settledBounds.center.y < firstBounds.center.y)
         composeRule.runOnIdle { assertEquals(1, actions.size) }
+    }
+
+    @Test
+    fun dayMemoryStaysWithTheSourcePhotoWhenOlderPhotosLoad() {
+        val zone = ZoneId.systemDefault()
+        val day = LocalDate.of(2025, 9, 18)
+        val anchor = photo(20).copy(dateTaken = day.atStartOfDay(zone).toInstant().toEpochMilli())
+        val older = (1L..14L).map { id ->
+            photo(id).copy(dateTaken = day.minusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() + id)
+        }
+        val photos = mutableStateOf(listOf(anchor))
+        composeRule.setContent {
+            KanlemeTheme {
+                KeepixDayMemoryOverlay(
+                    visible = true,
+                    currentPhoto = anchor,
+                    photos = photos.value,
+                    onDismiss = {},
+                    onOpen = {},
+                    onDelete = {},
+                    onUndo = {},
+                    onApply = {},
+                )
+            }
+        }
+        composeRule.onNodeWithContentDescription(anchor.displayName).assertIsDisplayed()
+        composeRule.runOnIdle { photos.value = older + anchor }
+        composeRule.onNodeWithContentDescription(anchor.displayName).assertIsDisplayed()
+        composeRule.onNodeWithText("2025/09/18").assertIsDisplayed()
+    }
+
+    @Test
+    fun dayMemoryPinchMovesBetweenTwoAndThreeRowsBeforeClosing() {
+        val visible = mutableStateOf(true)
+        val photos = (1L..24L).map { photo(it) }
+        composeRule.setContent {
+            KanlemeTheme {
+                KeepixDayMemoryOverlay(
+                    visible = visible.value,
+                    currentPhoto = photos[11],
+                    photos = photos,
+                    onDismiss = { visible.value = false },
+                    onOpen = {},
+                    onDelete = {},
+                    onUndo = {},
+                    onApply = {},
+                )
+            }
+        }
+
+        waitForRows(2)
+        pinchMemory(0.64f, 0.34f, 0.64f)
+        waitForRows(2)
+        pinchMemory(0.64f, 0.34f)
+        waitForRows(3)
+        pinchMemory(0.64f, 0.34f)
+        waitForRows(3)
+        pinchMemory(0.34f, 0.64f)
+        waitForRows(2)
+        pinchMemory(0.34f, 0.64f)
+        composeRule.waitUntil(5_000) { !visible.value }
+    }
+
+    private fun waitForRows(count: Int) {
+        val tiles = composeRule.onAllNodes(hasContentDescription("Fixture", substring = true))
+        composeRule.waitUntil(5_000) {
+            tiles.fetchSemanticsNodes()
+                .map { it.boundsInRoot }
+                .filter { !it.isEmpty }
+                .map { it.top.toInt() }
+                .distinct().size == count
+        }
+    }
+
+    private fun pinchMemory(vararg spans: Float) {
+        composeRule.onRoot().performTouchInput {
+            down(0, center - Offset(width * spans.first() / 2f, 0f))
+            down(1, center + Offset(width * spans.first() / 2f, 0f))
+            spans.asList().zipWithNext { start, end ->
+                for (step in 1..12) {
+                    val offset = Offset(width * (start + (end - start) * step / 12f) / 2f, 0f)
+                    updatePointerTo(0, center - offset)
+                    updatePointerTo(1, center + offset)
+                    move(delayMillis = 16)
+                }
+            }
+            up(0)
+            up(1)
+        }
     }
 
     private fun photo(id: Long) = PhotoEntity(

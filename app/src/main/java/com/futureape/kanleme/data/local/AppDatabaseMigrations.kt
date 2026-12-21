@@ -5,11 +5,35 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 /** Direct upgrade paths for exported schemas, including the published v15 and v16 databases. */
 internal object AppDatabaseMigrations {
-    val ALL: Array<Migration> = (13 until 22).map { fromVersion ->
+    val ALL: Array<Migration> = ((13 until 22).map { fromVersion ->
         object : Migration(fromVersion, 22) {
             override fun migrate(db: SupportSQLiteDatabase) = migrateTo22(db, fromVersion)
         }
-    }.toTypedArray()
+    } + object : Migration(22, 23) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            for (table in listOf("photos", "videos")) {
+                db.execSQL("ALTER TABLE " + table + " ADD COLUMN identity_epoch TEXT")
+                db.execSQL("ALTER TABLE " + table + " ADD COLUMN generation_added INTEGER")
+                db.execSQL("ALTER TABLE " + table + " ADD COLUMN access_visible INTEGER NOT NULL DEFAULT 1")
+            }
+            db.execSQL("ALTER TABLE trash_items ADD COLUMN system_trash INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE trash_items ADD COLUMN system_expires_at INTEGER")
+            db.execSQL(
+                """UPDATE trash_items SET system_trash = 1
+                    WHERE (media_type = 'photo' AND EXISTS (
+                        SELECT 1 FROM photos WHERE id = trash_items.media_id AND deletion_status = 'trashed'
+                    )) OR (media_type = 'video' AND EXISTS (
+                        SELECT 1 FROM videos WHERE id = trash_items.media_id AND deletion_status = 'trashed'
+                    ))""".trimIndent(),
+            )
+            db.execSQL(
+                """CREATE TABLE IF NOT EXISTS media_authorization_journal (
+                    id INTEGER NOT NULL, operation_id TEXT NOT NULL, payload TEXT NOT NULL,
+                    launched INTEGER NOT NULL, approved INTEGER NOT NULL, PRIMARY KEY(id)
+                )""".trimIndent(),
+            )
+        }
+    }).toTypedArray()
 
     private fun migrateTo22(db: SupportSQLiteDatabase, fromVersion: Int) {
         if (fromVersion < 14) {

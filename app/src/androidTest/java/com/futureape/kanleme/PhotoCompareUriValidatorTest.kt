@@ -3,6 +3,8 @@ package com.futureape.kanleme
 import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
+import android.os.Parcelable
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
@@ -42,6 +44,20 @@ class PhotoCompareUriValidatorTest {
         assertTrue(PhotoCompareUriValidator.validate(resolver, candidates).isEmpty())
         assertFalse(PhotoCompareUriValidator.isContentUri(Uri.parse("file:///sdcard/private.jpg")))
         assertTrue(PhotoCompareUriValidator.isContentUri(Uri.parse("content://photos/1")))
+    }
+
+    @Test
+    fun aMixedShareListNeverPassesANonUriToImageValidation() {
+        val photo = Uri.parse("content://photos/7")
+        val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf<Parcelable>(Bundle(), photo))
+            clipData = ClipData.newRawUri("shared image", photo)
+        }
+        val candidates = PhotoCompareUriValidator.collectCandidateUris(intent)
+
+        assertEquals(listOf(photo), candidates)
+        val resolver = ApplicationProvider.getApplicationContext<android.content.Context>().contentResolver
+        assertTrue(PhotoCompareUriValidator.validate(resolver, candidates).isEmpty())
     }
 
     @Test

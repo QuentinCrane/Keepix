@@ -133,7 +133,7 @@
     <string name="advanced_gesture_brightness">亮度 %1$d%%</string>
     <string name="advanced_gesture_volume">音量 %1$d%%</string>
     <string name="advanced_gesture_hint">左右側雙擊快退/快進 10 秒；中間橫向拖曳快速定位；長按暫時 2×；左側上下滑調亮度，右側上下滑調音量</string>
-    <string name="advanced_gesture_hold_speed">長按暫時 2× 倍速，放開後恢復目前倍速</string>
+    <string name="advanced_gesture_hold_speed">2× 倍速播放</string>
     <string name="advanced_gesture_seek_preview">定位：%1$s / %2$s</string>
     <string name="advanced_gesture_seek_target">已定位到 %1$s</string>
     <string name="advanced_root_folder">根目錄</string>
@@ -177,4 +177,10 @@
     <string name="advanced_filter_count">篩選條件 · %1$d</string>
     <string name="advanced_search_clear">清除搜尋</string>
     <string name="advanced_rotation_unavailable">目前視窗未回應旋轉，請試著離開分割畫面或旋轉裝置</string>
+    <string name="advanced_filter_general">常用條件</string>
+    <string name="advanced_filter_specs">媒體規格</string>
+    <string name="advanced_size_custom">自訂範圍</string>
+    <string name="advanced_size_up_to">最多 %1$s MiB</string>
+    <string name="advanced_size_at_least">至少 %1$s MiB</string>
+    <string name="advanced_size_between">%1$s–%2$s MiB</string>
 </resources>

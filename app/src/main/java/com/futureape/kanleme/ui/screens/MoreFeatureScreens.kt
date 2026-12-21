@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -154,57 +155,61 @@ fun TodayInHistoryScreen(
                 modifier = Modifier.padding(horizontal = 22.dp),
             )
             Spacer(Modifier.height(18.dp))
-        if (memories.isEmpty()) {
-            ProfileEmptyState(
-                stringResource(R.string.today_history_empty_title),
-                stringResource(R.string.today_history_empty_body),
-                stringResource(R.string.timeline_sync),
-                { viewModel.refreshLibrary() },
-                modifier = Modifier.padding(horizontal = 22.dp),
-            )
-        } else {
-            TodayMemoryPrefetch(memories = memories)
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 4.dp, bottom = 96.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                item {
-                    TodaySummaryCard(
-                        yearCount = grouped.size,
-                        photoCount = photos.size,
-                        videoCount = videos.size,
-                    )
-                }
-                grouped.forEach { (year, yearItems) ->
-                    item(key = "year-$year") {
-                        TodayYearHeader(
-                            year = year,
-                            count = yearItems.size,
-                            photoCount = yearItems.count { !it.isVideo },
-                            videoCount = yearItems.count { it.isVideo },
-                            expanded = year in expandedYears,
-                            onToggle = {
-                                expandedYears = if (year in expandedYears) expandedYears - year else expandedYears + year
-                            },
-                        )
-                    }
-                    if (year in expandedYears) {
-                        items(yearItems.chunked(3), key = { row -> row.joinToString("-") { it.stableId } }) { row ->
-                            TodayMemoryGridRow(
-                                row = row,
-                                onClick = { item ->
-                                    when (item) {
-                                        is TodayMemoryItem.PhotoItem -> onOpenPhoto(item.photo)
-                                        is TodayMemoryItem.VideoItem -> openVideoInSystemGallery(context, item.video)
-                                    }
-                                },
+            if (memories.isEmpty()) {
+                ProfileEmptyState(
+                    stringResource(R.string.today_history_empty_title),
+                    stringResource(R.string.today_history_empty_body),
+                    stringResource(R.string.timeline_sync),
+                    { viewModel.refreshLibrary() },
+                    modifier = Modifier.padding(horizontal = 22.dp),
+                )
+            } else {
+                TodayMemoryPrefetch(memories = memories)
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val columns = ((maxWidth - 36.dp) / 152.dp).toInt().coerceIn(3, 7)
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 4.dp, bottom = 96.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        item {
+                            TodaySummaryCard(
+                                yearCount = grouped.size,
+                                photoCount = photos.size,
+                                videoCount = videos.size,
                             )
+                        }
+                        grouped.forEach { (year, yearItems) ->
+                            item(key = "year-$year") {
+                                TodayYearHeader(
+                                    year = year,
+                                    count = yearItems.size,
+                                    photoCount = yearItems.count { !it.isVideo },
+                                    videoCount = yearItems.count { it.isVideo },
+                                    expanded = year in expandedYears,
+                                    onToggle = {
+                                        expandedYears = if (year in expandedYears) expandedYears - year else expandedYears + year
+                                    },
+                                )
+                            }
+                            if (year in expandedYears) {
+                                items(yearItems.chunked(columns), key = { row -> row.joinToString("-") { it.stableId } }) { row ->
+                                    TodayMemoryGridRow(
+                                        row = row,
+                                        columns = columns,
+                                        onClick = { item ->
+                                            when (item) {
+                                                is TodayMemoryItem.PhotoItem -> onOpenPhoto(item.photo)
+                                                is TodayMemoryItem.VideoItem -> openVideoInSystemGallery(context, item.video)
+                                            }
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
         }
     }
 }
@@ -284,6 +289,7 @@ private fun TodayYearHeader(
 @Composable
 private fun TodayMemoryGridRow(
     row: List<TodayMemoryItem>,
+    columns: Int,
     onClick: (TodayMemoryItem) -> Unit,
 ) {
     Row(
@@ -297,7 +303,7 @@ private fun TodayMemoryGridRow(
                 modifier = Modifier.weight(1f),
             )
         }
-        repeat(3 - row.size) { Spacer(Modifier.weight(1f).height(0.dp)) }
+        repeat(columns - row.size) { Spacer(Modifier.weight(1f).height(0.dp)) }
     }
 }
 

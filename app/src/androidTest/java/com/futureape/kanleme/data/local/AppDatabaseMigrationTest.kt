@@ -11,7 +11,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -29,7 +31,7 @@ class AppDatabaseMigrationTest {
 
     @Test
     fun exportedVersionsPreserveMediaTrashStatsHistoryAndLegacyRows() = runBlocking {
-        for (version in 13..21) {
+        for (version in 13..22) {
             val name = "migration-$version.db".also(databaseNames::add)
             createLegacyDatabase(name, version).use { db -> seedDatabase(db, version) }
 
@@ -59,7 +61,17 @@ class AppDatabaseMigrationTest {
                 assertEquals(ProcessingStatus.FAVORITED, migrated.photoDao().byId(11)?.processingStatus)
                 assertEquals(DeletionStatus.PENDING, migrated.photoDao().byId(12)?.deletionStatus)
                 assertEquals(ProcessingStatus.FAVORITED, migrated.videoDao().byId(21)?.processingStatus)
-                assertEquals(DeletionStatus.PENDING, migrated.videoDao().byId(22)?.deletionStatus)
+                assertEquals(
+                    if (version == 22) DeletionStatus.TRASHED else DeletionStatus.PENDING,
+                    migrated.videoDao().byId(22)?.deletionStatus,
+                )
+                assertEquals(1L, scalar(db, "SELECT access_visible FROM photos WHERE id = 11"))
+                assertEquals(0L, scalar(db, "SELECT system_trash FROM trash_items WHERE id = 41"))
+                assertEquals(
+                    if (version == 22) 1L else 0L,
+                    scalar(db, "SELECT system_trash FROM trash_items WHERE id = 42"),
+                )
+                assertEquals(0L, scalar(db, "SELECT COUNT(*) FROM media_authorization_journal"))
                 val totals = migrated.statsDao().aggregateEvents(0, Long.MAX_VALUE)
                 assertEquals(1L, totals.photoDelta)
                 assertEquals(1L, totals.videoDelta)
@@ -76,6 +88,45 @@ class AppDatabaseMigrationTest {
             } finally {
                 migrated.close()
             }
+        }
+    }
+
+    @Test
+    fun onlyTheMatchingLaunchedOperationCanBeApprovedAndRecoveredAfterReopen() = runBlocking {
+        val name = "media-authorization-recovery.db".also(databaseNames::add)
+        suspend fun withJournal(block: suspend (MediaAuthorizationJournal) -> Unit) {
+            val database = Room.databaseBuilder(context, AppDatabase::class.java, name).build()
+            try {
+                block(MediaAuthorizationJournal(database))
+            } finally {
+                database.close()
+            }
+        }
+        val payload = MediaAuthorizationPayload(
+            MediaAuthorizationTargetType.Delete,
+            listOf(41L),
+            listOf("content://media/external_primary/images/media/102"),
+        )
+        withJournal { journal ->
+            assertTrue(journal.reserve("first", payload.encode()))
+            assertFalse(journal.reserve("second", payload.encode()))
+            assertFalse(journal.markApproved("first"))
+            assertFalse(journal.markLaunched("second"))
+            assertTrue(journal.markLaunched("first"))
+            assertFalse(journal.markLaunched("first"))
+            assertFalse(journal.markApproved("second"))
+            assertTrue(journal.markApproved("first"))
+            assertFalse(journal.markApproved("first"))
+        }
+        withJournal { journal ->
+            journal.clear("second")
+            val restored = requireNotNull(journal.current())
+            assertEquals("first", restored.operationId)
+            assertTrue(restored.launched)
+            assertTrue(restored.approved)
+            assertEquals(payload, MediaAuthorizationPayload.decode(restored.payload))
+            journal.clear("first")
+            assertNull(journal.current())
         }
     }
 
@@ -136,14 +187,16 @@ class AppDatabaseMigrationTest {
         insertRow(db, "videos", mapOf("id" to 21L, "media_store_id" to 201L,
             "uri" to "content://media/external/video/media/201", "processing_status" to "favorited", "deletion_status" to "none"))
         insertRow(db, "videos", mapOf("id" to 22L, "media_store_id" to 202L,
-            "uri" to "content://media/external/video/media/202", "processing_status" to "unprocessed", "deletion_status" to "pending"))
+            "uri" to "content://media/external/video/media/202", "processing_status" to "unprocessed",
+            "deletion_status" to if (version == 22) "trashed" else "pending"))
         insertRow(db, "trash_items", mapOf("id" to 41L, "media_id" to 12L, "media_type" to "photo", "media_store_id" to 102L))
         insertRow(db, "trash_items", mapOf("id" to 42L, "media_id" to 22L, "media_type" to "video", "media_store_id" to 202L))
         insertRow(db, "user_stats", mapOf("id" to 1L, "total_photos_cleared" to 7L))
         insertRow(db, "achievement_progress", mapOf("achievement_id" to "first", "current_value" to 3L, "unlocked" to 1L))
         if (version >= 14) insertRow(db, "operation_history", mapOf(
             "id" to 31L, "media_id" to 11L, "media_type" to "photo", "action" to "Favorite",
-            "previous_processing_status" to "unprocessed", "new_processing_status" to "favorited", "is_undone" to 0L))
+            "previous_processing_status" to "unprocessed", "new_processing_status" to "favorited",
+            "previous_deletion_status" to "none", "new_deletion_status" to "none", "is_undone" to 0L))
         if (version < 18) {
             insertRow(db, "cleanup_events", mapOf("event_id" to "favorite", "event_type" to "clean_action", "photo_count" to 1L,
                 "source_ref" to "operation:31", "local_date" to "2024-01-01", "occurred_at" to 1L))

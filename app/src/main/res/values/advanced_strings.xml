@@ -132,8 +132,8 @@
     <string name="advanced_gesture_playing">正在播放</string>
     <string name="advanced_gesture_brightness">亮度 %1$d%%</string>
     <string name="advanced_gesture_volume">音量 %1$d%%</string>
-    <string name="advanced_gesture_hint">左右侧双击快退/快进 10 秒；中间横向拖动快速定位；长按临时 2×；左侧上下滑调亮度，右侧上下滑调音量</string>
-    <string name="advanced_gesture_hold_speed">长按临时 2× 倍速，松开恢复当前倍速</string>
+    <string name="advanced_gesture_hint">双击左侧后退 10 秒，双击右侧前进 10 秒，双击中央播放或暂停。播放时长按以 2 倍速播放，松开恢复所选倍速。横滑定位，左侧上下滑调亮度，右侧上下滑调音量。</string>
+    <string name="advanced_gesture_hold_speed">2× 倍速播放</string>
     <string name="advanced_gesture_seek_preview">定位：%1$s / %2$s</string>
     <string name="advanced_gesture_seek_target">已定位到 %1$s</string>
     <string name="advanced_root_folder">根目录</string>
@@ -177,4 +177,10 @@
     <string name="advanced_filter_count">筛选条件 · %1$d</string>
     <string name="advanced_search_clear">清除搜索</string>
     <string name="advanced_rotation_unavailable">当前窗口未响应旋转，请尝试退出分屏或旋转设备</string>
+    <string name="advanced_filter_general">常用条件</string>
+    <string name="advanced_filter_specs">媒体规格</string>
+    <string name="advanced_size_custom">自定义范围</string>
+    <string name="advanced_size_up_to">最多 %1$s MiB</string>
+    <string name="advanced_size_at_least">至少 %1$s MiB</string>
+    <string name="advanced_size_between">%1$s–%2$s MiB</string>
 </resources>

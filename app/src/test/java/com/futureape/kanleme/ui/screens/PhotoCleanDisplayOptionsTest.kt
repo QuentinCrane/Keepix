@@ -6,6 +6,15 @@ import org.junit.Test
 
 class PhotoCleanDisplayOptionsTest {
     @Test
+    fun disabledFileMovementHidesTheArchiveControl() {
+        val options = AppSettings(
+            photoShowFolderChips = true,
+            autoMoveOnKeepFavorite = false,
+        ).toPhotoCleanDisplayOptions()
+        assertEquals(false, options.showFolderChips)
+    }
+
+    @Test
     fun defaultsMirrorPhotoSettings() {
         assertEquals(
             PhotoCleanDisplayOptions(),

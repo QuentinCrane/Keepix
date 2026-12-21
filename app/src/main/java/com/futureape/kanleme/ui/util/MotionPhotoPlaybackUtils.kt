@@ -7,10 +7,15 @@ import com.futureape.kanleme.data.media.DynamicPhotoDetector
 import com.futureape.kanleme.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -36,21 +41,35 @@ suspend fun resolveMotionPhotoPlaybackSource(
         return@withContext MotionPhotoPlaybackSource.Unavailable(context.getString(R.string.motion_unavailable_not_playable))
     }
 
-    trimMotionPreviewCache(context)
+    val originalUri = photoContentUri(photo)
+    if (!canReadMedia(context, originalUri)) {
+        return@withContext MotionPhotoPlaybackSource.Unavailable(context.getString(R.string.viewer_photo_unavailable))
+    }
 
     val companionUri = photo.motionVideoUri
         ?.takeIf { photo.isSeparateVideo && it.isNotBlank() }
         ?.let { runCatching { Uri.parse(it) }.getOrNull() }
-    if (companionUri != null) {
+    if (companionUri != null && canReadMedia(context, companionUri)) {
         return@withContext MotionPhotoPlaybackSource.Ready(companionUri, context.getString(R.string.motion_ready_video_segment))
     }
 
-    val cached = embeddedMotionCacheFile(context, photo)
-    if (cached.exists() && cached.length() > MIN_VIDEO_BYTES) {
-        return@withContext MotionPhotoPlaybackSource.Ready(Uri.fromFile(cached), context.getString(R.string.motion_ready_segment))
+    val extracted = motionPreviewMutex.withLock {
+        val cached = embeddedMotionCacheFile(context, photo)
+        if (cached.length() > MIN_VIDEO_BYTES) {
+            cached.setLastModified(System.currentTimeMillis())
+            cached
+        } else {
+            trimMotionPreviewCache(context)
+            try {
+                withTimeoutOrNull(4200L) { extractEmbeddedMotionVideo(context, photo, originalUri, cached) }
+            } catch (_: IOException) {
+                null
+            } catch (_: SecurityException) {
+                null
+            }
+        }
     }
 
-    val extracted = withTimeoutOrNull(4200L) { extractEmbeddedMotionVideo(context, photo, cached) }
     if (extracted != null && extracted.exists() && extracted.length() > MIN_VIDEO_BYTES) {
         MotionPhotoPlaybackSource.Ready(Uri.fromFile(extracted), context.getString(R.string.motion_ready_segment))
     } else {
@@ -62,6 +81,10 @@ suspend fun resolveMotionPhotoPlaybackSource(
 
 private const val MIN_VIDEO_BYTES = 16 * 1024L
 private const val MOTION_TAIL_PROBE_BYTES = 8L * 1024L * 1024L
+private val motionPreviewMutex = Mutex()
+
+private fun canReadMedia(context: Context, uri: Uri): Boolean =
+    runCatching { context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false }.getOrDefault(false)
 
 private fun embeddedMotionCacheFile(context: Context, photo: PhotoEntity): File {
     val dir = File(context.cacheDir, "motion_photo_preview").apply { mkdirs() }
@@ -76,6 +99,9 @@ internal fun motionPhotoCacheIdentity(
     dateModified: Long,
     motionVideoOffset: Long,
     motionVideoSize: Long,
+    catalogId: Long = 0L,
+    identityEpoch: String? = null,
+    generationAdded: Long? = null,
 ): String {
     val source = listOf(
         stableMediaKey,
@@ -85,13 +111,16 @@ internal fun motionPhotoCacheIdentity(
         dateModified,
         motionVideoOffset,
         motionVideoSize,
+        catalogId,
+        identityEpoch,
+        generationAdded,
     ).joinToString(separator = "|")
     return MessageDigest.getInstance("SHA-256")
         .digest(source.toByteArray(Charsets.UTF_8))
         .joinToString("") { byte -> "%02x".format(byte) }
 }
 
-private fun motionPhotoCacheIdentity(photo: PhotoEntity): String = motionPhotoCacheIdentity(
+internal fun motionPhotoCacheIdentity(photo: PhotoEntity): String = motionPhotoCacheIdentity(
     stableMediaKey = photo.stableMediaKey,
     mediaStoreId = photo.mediaStoreId,
     uri = photo.uri,
@@ -99,19 +128,22 @@ private fun motionPhotoCacheIdentity(photo: PhotoEntity): String = motionPhotoCa
     dateModified = photo.dateModified,
     motionVideoOffset = photo.motionVideoOffset,
     motionVideoSize = photo.motionVideoSize,
+    catalogId = photo.id,
+    identityEpoch = photo.identityEpoch,
+    generationAdded = photo.generationAdded,
 )
 
-private fun extractEmbeddedMotionVideo(
+private suspend fun extractEmbeddedMotionVideo(
     context: Context,
     photo: PhotoEntity,
+    sourceUri: Uri,
     target: File,
 ): File? {
-    val sourceUri = runCatching { Uri.parse(photo.uri) }.getOrNull() ?: return null
     val resolver = context.contentResolver
     val size = photo.size.takeIf { it > 0L } ?: return null
 
     val exactOffset = photo.motionVideoOffset.takeIf { it > 0L && it < size }
-    val exactSize = photo.motionVideoSize.takeIf { it > MIN_VIDEO_BYTES && exactOffset != null && exactOffset + it <= size }
+    val exactSize = photo.motionVideoSize.takeIf { it > MIN_VIDEO_BYTES && exactOffset != null && it <= size - exactOffset }
     if (exactOffset != null) {
         val copied = copyRangeFromUri(
             context = context,
@@ -144,7 +176,7 @@ private fun extractEmbeddedMotionVideo(
     )
 }
 
-private fun copyRangeFromUri(
+private suspend fun copyRangeFromUri(
     context: Context,
     sourceUri: Uri,
     start: Long,
@@ -162,6 +194,7 @@ private fun copyRangeFromUri(
             FileOutputStream(temp).use { output ->
                 val buffer = ByteArray(64 * 1024)
                 while (remaining > 0L) {
+                    currentCoroutineContext().ensureActive()
                     val requested = minOf(buffer.size.toLong(), remaining).toInt()
                     val read = input.read(buffer, 0, requested)
                     if (read <= 0) break
@@ -183,7 +216,7 @@ private fun copyRangeFromUri(
         }
     } catch (cancelled: CancellationException) {
         throw cancelled
-    } catch (_: Throwable) {
+    } catch (_: Exception) {
         null
     } finally {
         if (temp.exists()) temp.delete()
@@ -246,9 +279,10 @@ private fun readUInt32(bytes: ByteArray, index: Int): Int {
         (bytes[index + 3].toInt() and 0xFF)
 }
 
-private fun skipFully(input: java.io.InputStream, target: Long) {
+private suspend fun skipFully(input: java.io.InputStream, target: Long) {
     var skipped = 0L
     while (skipped < target) {
+        currentCoroutineContext().ensureActive()
         val delta = input.skip(target - skipped)
         if (delta <= 0L) {
             if (input.read() == -1) break else skipped++
@@ -258,11 +292,12 @@ private fun skipFully(input: java.io.InputStream, target: Long) {
     }
 }
 
-private fun java.io.InputStream.readBytesCapped(maxBytes: Int): ByteArray {
+private suspend fun java.io.InputStream.readBytesCapped(maxBytes: Int): ByteArray {
     val out = java.io.ByteArrayOutputStream(maxBytes)
     val buffer = ByteArray(64 * 1024)
     var remaining = maxBytes
     while (remaining > 0) {
+        currentCoroutineContext().ensureActive()
         val read = read(buffer, 0, buffer.size.coerceAtMost(remaining))
         if (read <= 0) break
         out.write(buffer, 0, read)
@@ -277,7 +312,7 @@ private fun trimMotionPreviewCache(context: Context) {
     var total = files.sumOf { it.length() }
     files.asReversed().forEach { file ->
         if (total <= MOTION_PREVIEW_CACHE_MAX_BYTES) return
-        total -= file.length()
-        file.delete()
+        val length = file.length()
+        if (file.delete()) total -= length
     }
 }

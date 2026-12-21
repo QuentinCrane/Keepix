@@ -3,25 +3,31 @@ package com.futureape.kanleme.ui.screens
 import android.content.ContentResolver
 import android.content.Context
 import android.content.ContentValues
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.view.View
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -29,6 +35,9 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -50,10 +59,13 @@ import javax.inject.Singleton
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import java.io.File
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -79,6 +91,21 @@ class ScreenGoldenTest {
 
     @get:Rule(order = 1)
     val composeRule = createAndroidComposeRule<MainActivity>()
+
+    private var previousTouchMode: Boolean? = null
+
+    @Before
+    fun enterTouchMode() {
+        composeRule.activityRule.scenario.onActivity { activity ->
+            previousTouchMode = activity.window.decorView.isInTouchMode
+        }
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
+    }
+
+    @After
+    fun restoreInputMode() {
+        previousTouchMode?.let(InstrumentationRegistry.getInstrumentation()::setInTouchMode)
+    }
 
     @Test
     fun mePhoneLightGolden() = assertMeGolden(surface = "phone", theme = "light", themeMode = ThemeMode.LIGHT)
@@ -253,18 +280,24 @@ class ScreenGoldenTest {
         SettingsScreen(viewModel = viewModel, onBack = {})
     }
 
-    private fun assertSimilarPhotosGolden(surface: String, theme: String, themeMode: ThemeMode) = assertScreenGolden("similar_photos", surface, theme, themeMode, readyText = "相似照片") { viewModel ->
-        SimilarPhotosScreen(viewModel = viewModel, onBack = {}, onOpenPhoto = {})
+    private fun assertSimilarPhotosGolden(surface: String, theme: String, themeMode: ThemeMode) = assertScreenGolden("similar_photos", surface, theme, themeMode, readyText = "相似照片整理") { viewModel ->
+        SimilarPhotosScreen(viewModel = viewModel, onBack = {})
     }
 
     private fun assertAchievementsGolden(surface: String, theme: String, themeMode: ThemeMode) = assertScreenGolden("achievements", surface, theme, themeMode, readyText = "成就库") { viewModel ->
         AchievementsScreen(viewModel = viewModel, onBack = {})
     }
 
-    private fun assertAnnualReportGolden(surface: String, theme: String, themeMode: ThemeMode) = assertScreenGolden("annual_report", surface, theme, themeMode, readyText = InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.annual_report_title, 2026)) { viewModel ->
+    private fun assertAnnualReportGolden(surface: String, theme: String, themeMode: ThemeMode) = assertScreenGolden("annual_report", surface, theme, themeMode, readyText = chineseContext(InstrumentationRegistry.getInstrumentation().targetContext).getString(R.string.annual_report_title, 2026)) { viewModel ->
         AnnualReportScreen(viewModel = viewModel, currentYear = 2026, onBack = {})
     }
 
+    private fun chineseContext(base: Context): Context =
+        base.createConfigurationContext(Configuration(base.resources.configuration).apply {
+            setLocale(Locale.SIMPLIFIED_CHINESE)
+        })
+
+    @OptIn(ExperimentalMaterial3Api::class)
     private fun assertScreenGolden(
         screen: String,
         surface: String,
@@ -277,8 +310,25 @@ class ScreenGoldenTest {
         val targetContext = InstrumentationRegistry.getInstrumentation().targetContext
         val testContext = InstrumentationRegistry.getInstrumentation().context
         composeRule.activityRule.scenario.onActivity { activity ->
+            val localized = chineseContext(activity)
+            val contentView = activity.findViewById<View>(android.R.id.content)
+            // Keep the 1 px/dp capture canvas independent of the emulator's status bar height.
+            val statusBars = WindowInsetsCompat.Type.statusBars()
+            val referenceInset = Insets.of(0, 51, 0, 0)
+            ViewCompat.setOnApplyWindowInsetsListener(contentView) { _, insets ->
+                WindowInsetsCompat.Builder(insets)
+                    .setInsets(statusBars, referenceInset)
+                    .setInsetsIgnoringVisibility(statusBars, referenceInset)
+                    .setVisible(statusBars, true)
+                    .build()
+            }
             activity.setContent {
-                CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
+                val viewModel: KanlemeViewModel = hiltViewModel()
+                CompositionLocalProvider(
+                    LocalContext provides localized,
+                    LocalConfiguration provides localized.resources.configuration,
+                    LocalDensity provides Density(1f, 1f),
+                ) {
                     KanlemeTheme(themeMode = themeMode) {
                         Box(
                             modifier = Modifier
@@ -287,14 +337,18 @@ class ScreenGoldenTest {
                                 .background(androidx.compose.material3.MaterialTheme.colorScheme.background)
                                 .testTag("screen-golden-root"),
                         ) {
-                            val viewModel: KanlemeViewModel = hiltViewModel()
-                            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+                            // Capture the resting layout without input feedback carried over between tests.
+                            CompositionLocalProvider(
+                                LocalContentColor provides MaterialTheme.colorScheme.onBackground,
+                                LocalRippleConfiguration provides null,
+                            ) {
                                 content(viewModel)
                             }
                         }
                     }
                 }
             }
+            ViewCompat.requestApplyInsets(contentView)
         }
         composeRule.waitForIdle()
         readyText?.let { text ->
@@ -302,7 +356,7 @@ class ScreenGoldenTest {
             composeRule.waitForIdle()
         }
         if (screen == "achievements") {
-            val loadingSummary = targetContext.getString(R.string.achievements_hero_summary, 0, 0, 0)
+            val loadingSummary = chineseContext(targetContext).getString(R.string.achievements_hero_summary, 0, 0, 0)
             composeRule.waitUntil(30_000) {
                 composeRule.onAllNodesWithText(loadingSummary).fetchSemanticsNodes().isEmpty()
             }

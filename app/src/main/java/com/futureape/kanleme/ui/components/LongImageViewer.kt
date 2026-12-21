@@ -30,6 +30,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -83,6 +84,7 @@ internal fun LongImageViewer(
     bottomInset: Dp = 110.dp,
     onHorizontalPanChanged: (Boolean) -> Unit = {},
     onLongPress: () -> Unit = {},
+    onTap: (() -> Unit)? = null,
     fallback: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -137,6 +139,7 @@ internal fun LongImageViewer(
                 modifier = Modifier.fillMaxSize().padding(top = safeTop, bottom = safeBottom),
                 onHorizontalPanChanged = onHorizontalPanChanged,
                 onLongPress = onLongPress,
+                onTap = onTap,
                 onDecodeFailed = { failed = true },
             )
         }
@@ -150,14 +153,17 @@ private fun LongImageContent(
     modifier: Modifier,
     onHorizontalPanChanged: (Boolean) -> Unit,
     onLongPress: () -> Unit,
+    onTap: (() -> Unit)?,
     onDecodeFailed: () -> Unit,
 ) {
     var viewport by remember(source) { mutableStateOf(IntSize.Zero) }
     var scale by remember(source) { mutableStateOf(0f) }
+    var fittedWidth by remember(source) { mutableIntStateOf(0) }
     var position by remember(source) { mutableStateOf(Offset.Zero) }
     var tile by remember(source) { mutableStateOf<DecodedRegion?>(null) }
     val currentPanCallback by rememberUpdatedState(onHorizontalPanChanged)
     val currentLongPress by rememberUpdatedState(onLongPress)
+    val currentTap by rememberUpdatedState(onTap)
     val currentFailureCallback by rememberUpdatedState(onDecodeFailed)
     val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
 
@@ -175,8 +181,12 @@ private fun LongImageContent(
 
     LaunchedEffect(viewport) {
         if (viewport.width > 0 && viewport.height > 0) {
-            scale = viewport.width.toFloat() / source.displayWidth
-            position = clampPosition(Offset.Zero, scale)
+            if (fittedWidth != viewport.width) {
+                fittedWidth = viewport.width
+                scale = viewport.width.toFloat() / source.displayWidth
+                position = Offset.Zero
+            }
+            position = clampPosition(position, scale)
         }
     }
 
@@ -208,8 +218,9 @@ private fun LongImageContent(
             Modifier.fillMaxSize()
                 .onSizeChanged { viewport = it }
                 .semantics { contentDescription = description }
-                .pointerInput(source, viewport) {
+                .pointerInput(source, viewport, onTap != null) {
                     detectTapGestures(
+                        onTap = if (onTap != null) ({ currentTap?.invoke() }) else null,
                         onLongPress = { currentLongPress() },
                         onDoubleTap = { tap ->
                             if (viewport.width > 0 && scale > 0f) {

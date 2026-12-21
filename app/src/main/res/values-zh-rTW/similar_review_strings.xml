@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="similar_review_title">相似照片整理</string>
+    <string name="similar_review_description">比較相似照片，選一張保留</string>
+    <string name="similar_review_group_title">比較照片</string>
+    <string name="similar_review_group_count">待整理 %1$d 組</string>
+    <string name="similar_expand_group">展開比較</string>
+    <string name="similar_keeper">保留這張</string>
+    <string name="similar_choose_keeper">設為保留</string>
+    <string name="similar_mark_for_trash">勾選 %1$s 移入垃圾桶</string>
+    <string name="similar_selected_for_trash">已選 %1$d 張</string>
+    <string name="similar_photo_count">%1$d 張照片</string>
+    <string name="similar_move_selected">移入垃圾桶</string>
+    <string name="similar_confirm_trash_title">將選中的照片移入垃圾桶？</string>
+    <string name="similar_confirm_trash_body">選中的 %1$d 張照片會進入應用程式垃圾桶，可以還原。</string>
+    <string name="similar_trash_done">已將 %1$d 張照片移入垃圾桶</string>
+    <string name="similar_group_changed">分組已更新，請重新選擇</string>
+    <string name="similar_edit_failed">無法更新這組照片，請重試</string>
+    <string name="similar_review_empty_body">偵測後，相似的照片會疊在一起，建議保留的照片放在最上面。</string>
+    <string name="similar_choose_keeper_named">將 %1$s 設為保留</string>
+</resources>

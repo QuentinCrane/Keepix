@@ -6,14 +6,13 @@ This document is a quick handoff for the next maintainer or AI assistant. It onl
 
 - App name: Keepix / 看了么
 - Package name: `com.futureape.kanleme`
-- Current version: `2.3.5`
-- `versionCode`: `61`
+- Version `2.3.6` with `versionCode` `62`
 - Minimum OS: Android 11, `minSdk = 30`
 - Target OS: `targetSdk = 36`
 
 ## Current Functional State
 
-- Photos, Videos, and Me are the primary destinations. Phones use a floating bottom bar and wide landscape windows use a navigation rail.
+- Photos, Videos, and Me share a navigation rail on tablets and a bottom bar in narrow windows. Wide windows show filters beside the photo deck and settings categories beside their options.
 - Photo cleanup supports year, month, and custom date ranges. The viewer opens from a photo card and returns to it with a transition based on the displayed image dimensions.
 - Video cleanup uses staged keep behavior: swiping down confirms keep for the current item and advances, swiping back returns to the previous item for review, and leaving the flow commits remaining staged items as kept.
 - The video tool strip is a draggable, single-piece control group with count, undo, sound, favorite, delete, and share actions.

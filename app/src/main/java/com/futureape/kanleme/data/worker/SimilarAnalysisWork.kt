@@ -8,6 +8,7 @@ import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ListenableWorker
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
@@ -57,6 +58,9 @@ object SimilarAnalysisWorkContract {
         SimilarAnalysisWorkMode.AUTO -> MODE_AUTO
         SimilarAnalysisWorkMode.MANUAL -> MODE_MANUAL
     }
+
+    internal fun retryOrFailure(attempt: Int): ListenableWorker.Result =
+        if (attempt < MAX_RETRY_ATTEMPTS) ListenableWorker.Result.retry() else ListenableWorker.Result.failure()
 }
 
 @Singleton
@@ -138,14 +142,14 @@ class SimilarAnalysisWorker @AssistedInject constructor(
                 SimilarAnalysisTaskStatus.CANCELLED,
                 SimilarAnalysisTaskStatus.PAUSED,
                 -> Result.success()
-                else -> Result.retry()
+                else -> SimilarAnalysisWorkContract.retryOrFailure(runAttemptCount)
             }
         } catch (_: SimilarAnalysisInputChangedException) {
-            if (runAttemptCount < SimilarAnalysisWorkContract.MAX_RETRY_ATTEMPTS) Result.retry() else Result.failure()
+            SimilarAnalysisWorkContract.retryOrFailure(runAttemptCount)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Throwable) {
-            if (runAttemptCount < SimilarAnalysisWorkContract.MAX_RETRY_ATTEMPTS) Result.retry() else Result.failure()
+            SimilarAnalysisWorkContract.retryOrFailure(runAttemptCount)
         }
     }
 }

@@ -56,6 +56,7 @@ class AdvancedPhotoLibrary(private val scope: CoroutineScope, private val reposi
     val filter = mutableFilter.asStateFlow()
     private var scanJob: Job? = null
     private var folderJob: Job? = null
+    private var accessRevalidationJob: Job? = null
     private var folderPickerPhoto: AdvancedPhoto? = null
     private var scopePickerIncludeSubfolders = true
     @Volatile private var scanGeneration = 0L
@@ -148,9 +149,31 @@ class AdvancedPhotoLibrary(private val scope: CoroutineScope, private val reposi
 
     fun cancelScan() {
         scanGeneration++
+        accessRevalidationJob?.cancel()
         scanJob?.cancel()
         scanJob = null
         mutableState.update { it.copy(scanning = false) }
+    }
+
+    fun revalidateLimitedAccess() {
+        accessRevalidationJob?.cancel()
+        val snapshot = state.value.photos
+        if (snapshot.isEmpty()) return
+        val generation = scanGeneration
+        accessRevalidationJob = scope.launch {
+            val readable = runCatching { repository.readableMediaUris(snapshot.map { it.uri }) }
+                .getOrElse {
+                    if (it is CancellationException) throw it
+                    emptySet()
+                }
+            if (generation != scanGeneration) return@launch
+            val unreadable = snapshot.map { it.uri }.toSet() - readable
+            if (unreadable.isNotEmpty()) {
+                mutableState.update { current ->
+                    current.copy(photos = current.photos.filterNot { it.uri in unreadable })
+                }
+            }
+        }
     }
 
     fun invalidateAccess() {

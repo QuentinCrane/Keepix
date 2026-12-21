@@ -1,5 +1,6 @@
 package com.futureape.kanleme.data.repository
 
+import android.net.Uri
 import androidx.room.withTransaction
 import com.futureape.kanleme.data.media.AdvancedVideoScanner
 import com.futureape.kanleme.data.media.AdvancedVideo
@@ -18,6 +19,7 @@ import com.futureape.kanleme.data.local.CleanupEventType
 import com.futureape.kanleme.data.local.DeletionStatus
 import com.futureape.kanleme.data.local.OperationHistoryEntity
 import com.futureape.kanleme.data.local.OperationHistoryRetention
+import com.futureape.kanleme.data.local.PhotoDeckCandidate
 import com.futureape.kanleme.data.local.PhotoEntity
 import com.futureape.kanleme.data.local.ProcessingStatus
 import com.futureape.kanleme.data.local.SimilarGroupEntity
@@ -33,17 +35,22 @@ import com.futureape.kanleme.data.local.TrashRetentionPolicy
 import com.futureape.kanleme.data.local.UserStatsEntity
 import com.futureape.kanleme.data.local.VideoEntity
 import com.futureape.kanleme.data.local.cleanupEventTypeForAction
+import com.futureape.kanleme.data.media.LiveMediaState
+import com.futureape.kanleme.data.media.MediaAddress
 import com.futureape.kanleme.data.media.MediaAuthorizationResult
+import com.futureape.kanleme.data.media.MediaIdentity
 import com.futureape.kanleme.data.media.MediaOperationKind
 import com.futureape.kanleme.data.media.MediaOperationResult
 import com.futureape.kanleme.data.media.MediaStoreActions
 import com.futureape.kanleme.data.media.MediaStoreScanner
 import com.futureape.kanleme.data.media.incrementalAfterGeneration
+import com.futureape.kanleme.data.media.mediaIdentity
 import com.futureape.kanleme.data.media.SimilarPhotoAnalyzer
 import com.futureape.kanleme.data.settings.AppSettingsRepository
 import com.futureape.kanleme.data.settings.DeleteMode
 import com.futureape.kanleme.performance.StartupTrace
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -52,6 +59,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.yield
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -85,6 +94,7 @@ class AppRepositoryImpl @Inject constructor(
     }
 
     override suspend fun prepareAdvancedPhotoAction(photo: AdvancedPhoto, requireUnchanged: Boolean): PhotoEntity = withContext(Dispatchers.IO) {
+        val scannedFrom = System.currentTimeMillis()
         val fresh = scanner.scanImages(limit = 1, itemUri = photo.uri).singleOrNull()
             ?: throw IllegalStateException("照片已移除或无法读取，请重新扫描")
         if (requireUnchanged) check(fresh.displayName == photo.name && fresh.size == photo.sizeBytes &&
@@ -95,36 +105,11 @@ class AppRepositoryImpl @Inject constructor(
         db.withTransaction {
             val old = photoDao.byMediaStoreIds(listOf(fresh.mediaStoreId)).singleOrNull()
             if (old != null) {
-                val oldUri = if (old.uri == fresh.uri) old.uri else
-                    scanner.scanImages(limit = 1, itemUri = old.uri).singleOrNull()?.uri
-                check(oldUri == fresh.uri && (old.dateAdded <= 0L || fresh.dateAdded <= 0L || old.dateAdded == fresh.dateAdded)) {
-                    "照片身份已变化，请刷新媒体库后重试"
+                check(old.mediaIdentity.verifies(fresh.mediaIdentity, old.displayName == fresh.displayName && old.size == fresh.size)) {
+                    "媒体身份已变化，请刷新媒体库后重试"
                 }
-                check(old.deletionStatus == DeletionStatus.NONE) { "照片已经在回收站中" }
-                val merged = old.copy(
-                    stableMediaKey = fresh.stableMediaKey,
-                    uri = fresh.uri,
-                    displayName = fresh.displayName,
-                    size = fresh.size,
-                    dateTaken = fresh.dateTaken,
-                    dateAdded = fresh.dateAdded,
-                    dateModified = fresh.dateModified,
-                    relativePath = fresh.relativePath,
-                    folderPath = fresh.folderPath,
-                    folderName = fresh.folderName,
-                    mimeType = fresh.mimeType,
-                    width = fresh.width,
-                    height = fresh.height,
-                    isMotionPhoto = fresh.isMotionPhoto,
-                    isGif = fresh.isGif,
-                    isRaw = fresh.isRaw,
-                    isLongImage = fresh.isLongImage,
-                    isScreenshot = fresh.isScreenshot,
-                    isSelfie = fresh.isSelfie,
-                    motionPhotoNeedsDetection = fresh.motionPhotoNeedsDetection,
-                    missingSince = null,
-                    updatedAt = System.currentTimeMillis(),
-                )
+                check(old.deletionStatus == DeletionStatus.NONE) { "媒体已经在回收站中" }
+                val merged = old.mergeCatalogMetadata(fresh, scannedFrom, incremental = true)
                 photoDao.updateMetadata(merged)
                 merged
             } else {
@@ -146,6 +131,7 @@ class AppRepositoryImpl @Inject constructor(
     }
 
     override suspend fun prepareAdvancedVideoAction(video: AdvancedVideo, requireUnchanged: Boolean): VideoEntity = withContext(Dispatchers.IO) {
+        val scannedFrom = System.currentTimeMillis()
         val fresh = scanner.scanVideos(limit = 1, itemUri = video.uri).singleOrNull()
             ?: throw IllegalStateException("视频已移除或无法读取，请重新扫描")
         if (requireUnchanged) check(fresh.displayName == video.name && fresh.size == video.sizeBytes &&
@@ -156,18 +142,11 @@ class AppRepositoryImpl @Inject constructor(
         db.withTransaction {
             val old = videoDao.byMediaStoreIds(listOf(fresh.mediaStoreId)).singleOrNull()
             if (old != null) {
-                // Resolve legacy aggregate URIs before touching any app-owned state.
-                val oldUri = if (old.uri == fresh.uri) old.uri else
-                    scanner.scanVideos(limit = 1, itemUri = old.uri).singleOrNull()?.uri
-                check(oldUri == fresh.uri && (old.dateAdded <= 0 || fresh.dateAdded <= 0 || old.dateAdded == fresh.dateAdded)) {
-                    "视频身份已变化，请刷新媒体库后重试"
+                check(old.mediaIdentity.verifies(fresh.mediaIdentity, old.displayName == fresh.displayName && old.size == fresh.size)) {
+                    "媒体身份已变化，请刷新媒体库后重试"
                 }
-                check(old.deletionStatus == DeletionStatus.NONE) { "视频已经在回收站中" }
-                val merged = old.copy(uri = fresh.uri, displayName = fresh.displayName, size = fresh.size,
-                    duration = fresh.duration, dateTaken = fresh.dateTaken, dateAdded = fresh.dateAdded,
-                    dateModified = fresh.dateModified, folderPath = fresh.folderPath, folderName = fresh.folderName,
-                    mimeType = fresh.mimeType, width = fresh.width, height = fresh.height,
-                    missingSince = null, updatedAt = System.currentTimeMillis())
+                check(old.deletionStatus == DeletionStatus.NONE) { "媒体已经在回收站中" }
+                val merged = old.mergeCatalogMetadata(fresh, scannedFrom, incremental = true)
                 videoDao.updateMetadata(merged)
                 merged
             } else {
@@ -179,6 +158,7 @@ class AppRepositoryImpl @Inject constructor(
 
     private companion object {
         const val SQLITE_BIND_BATCH_SIZE = 900
+        val TRASH_STATUSES = setOf(DeletionStatus.PENDING, DeletionStatus.TRASHED)
     }
 
     private val photoDao = db.photoDao()
@@ -188,9 +168,10 @@ class AppRepositoryImpl @Inject constructor(
     private val similarDao = db.similarDao()
     private val operationDao = db.operationDao()
     private val mediaSyncStateDao = db.mediaSyncStateDao()
+    private val catalogSyncMutex = Mutex()
 
-    override fun observeDashboard(): Flow<DashboardStats> = combine(
-        statsDao.observeDashboardCounts(todayLocalDate()),
+    override fun observeDashboard(now: Long): Flow<DashboardStats> = combine(
+        statsDao.observeDashboardCounts(todayLocalDate(now)),
         statsDao.observeUserStats(),
     ) { counts, userStats ->
         DashboardStats(
@@ -226,13 +207,14 @@ class AppRepositoryImpl @Inject constructor(
     }
 
     override fun observeRecentPhotos(limit: Int): Flow<List<PhotoEntity>> = photoDao.observeRecent(limit)
+    override fun observeViewablePhoto(id: Long): Flow<PhotoEntity?> = photoDao.observeViewablePhoto(id)
     override fun observeTimelinePhotos(limit: Int): Flow<List<PhotoEntity>> = photoDao.observeTimeline(limit)
     override fun observeTimelineVideos(limit: Int): Flow<List<VideoEntity>> = videoDao.observeTimeline(limit)
     override fun observeCleanedPhotoHistory(limit: Int): Flow<List<PhotoEntity>> = photoDao.observeCleanedHistory(limit)
-    override fun observeTodayInHistory(limit: Int): Flow<List<PhotoEntity>> = photoDao.observeTodayInHistory(limit = limit)
-    override fun observeTodayInHistoryVideos(limit: Int): Flow<List<VideoEntity>> = videoDao.observeTodayInHistory(limit = limit)
-    override fun observeRecentlyAddedPhotos(days: Int, limit: Int): Flow<List<PhotoEntity>> {
-        val sinceSeconds = (System.currentTimeMillis() - days * 24L * 60L * 60L * 1000L) / 1000L
+    override fun observeTodayInHistory(limit: Int, now: Long): Flow<List<PhotoEntity>> = photoDao.observeTodayInHistory(now, limit)
+    override fun observeTodayInHistoryVideos(limit: Int, now: Long): Flow<List<VideoEntity>> = videoDao.observeTodayInHistory(now, limit)
+    override fun observeRecentlyAddedPhotos(days: Int, limit: Int, now: Long): Flow<List<PhotoEntity>> {
+        val sinceSeconds = (now - days * 24L * 60L * 60L * 1000L) / 1000L
         return photoDao.observeRecentlyAdded(sinceSeconds, limit)
     }
     override fun observePhotoFolders(): Flow<List<String>> = photoDao.observeFolderPaths()
@@ -242,6 +224,8 @@ class AppRepositoryImpl @Inject constructor(
     override fun observeFavoriteVideos(limit: Int): Flow<List<VideoEntity>> = videoDao.observeFavorites(limit)
     override fun observeTrash(): Flow<List<TrashItemEntity>> = trashDao.observeTrash()
     override fun observeSimilarGroups(): Flow<List<SimilarGroupEntity>> = similarDao.observeGroups()
+    override fun observeSimilarGroupPhotos(groupId: String, limit: Int): Flow<List<PhotoEntity>> =
+        similarDao.observeGroupPhotoEntities(groupId, limit)
     override fun observeSimilarAnalysisTask(): Flow<SimilarAnalysisTaskEntity?> = similarDao.observeAnalysisTask()
 
     override suspend fun similarAnalysisTask(): SimilarAnalysisTaskEntity? = withContext(Dispatchers.IO) {
@@ -253,9 +237,17 @@ class AppRepositoryImpl @Inject constructor(
         limit: Int,
         forceRestart: Boolean,
     ): SimilarAnalysisTaskEntity = withContext(Dispatchers.IO) {
+        db.withTransaction { prepareSimilarAnalysisInTransaction(accessKey, limit, forceRestart, similarMediaVersion()) }
+    }
+
+    private suspend fun prepareSimilarAnalysisInTransaction(
+        accessKey: String,
+        limit: Int,
+        forceRestart: Boolean,
+        mediaVersion: String,
+    ): SimilarAnalysisTaskEntity {
         val normalizedLimit = limit.coerceIn(2, 10_000)
         val now = System.currentTimeMillis()
-        val mediaVersion = similarMediaVersion()
         val existing = similarDao.analysisTask()
         val compatibleInput = existing != null &&
             existing.runToken.isNotBlank() &&
@@ -264,7 +256,7 @@ class AppRepositoryImpl @Inject constructor(
             existing.algorithmVersion == SimilarAnalysisContract.ALGORITHM_VERSION
 
         if (compatibleInput && !forceRestart) {
-            val resumed = when (existing!!.status) {
+            val resumed = when (existing.status) {
                 SimilarAnalysisTaskStatus.COMPLETED,
                 SimilarAnalysisTaskStatus.RUNNING,
                 SimilarAnalysisTaskStatus.QUEUED,
@@ -278,7 +270,7 @@ class AppRepositoryImpl @Inject constructor(
                 )
             }
             if (resumed != existing) similarDao.upsertAnalysisTask(resumed)
-            return@withContext resumed
+            return resumed
         }
 
         // A new media/permission/algorithm input invalidates cached fingerprints.
@@ -297,289 +289,205 @@ class AppRepositoryImpl @Inject constructor(
             updatedAt = now,
         )
         similarDao.upsertAnalysisTask(next)
-        next
+        return next
     }
 
-    override suspend fun cancelSimilarAnalysis() = withContext(Dispatchers.IO) {
-        val current = similarDao.analysisTask() ?: return@withContext
-        if (!SimilarAnalysisTaskStatus.isCancellable(current.status)) return@withContext
-        similarDao.upsertAnalysisTask(
-            current.copy(
-                status = SimilarAnalysisTaskStatus.CANCEL_REQUESTED,
-                cancelRequested = true,
-                stage = "正在停止检测",
-                updatedAt = System.currentTimeMillis(),
-            )
+    override suspend fun cancelSimilarAnalysis() = updateSimilarTask { current ->
+        if (!SimilarAnalysisTaskStatus.isCancellable(current.status)) null else current.copy(
+            status = SimilarAnalysisTaskStatus.CANCEL_REQUESTED,
+            cancelRequested = true,
+            stage = "正在停止检测",
+            updatedAt = System.currentTimeMillis(),
         )
     }
 
-    override suspend fun markSimilarAnalysisCancelled() = withContext(Dispatchers.IO) {
-        val current = similarDao.analysisTask() ?: return@withContext
-        if (!SimilarAnalysisTaskStatus.isCancellable(current.status)) return@withContext
-        similarDao.upsertAnalysisTask(
-            current.copy(
-                status = SimilarAnalysisTaskStatus.CANCELLED,
-                cancelRequested = false,
-                stage = "检测已取消",
-                updatedAt = System.currentTimeMillis(),
-            )
-        )
+    override suspend fun markSimilarAnalysisCancelled() = updateSimilarTask { current ->
+        if (SimilarAnalysisTaskStatus.isCancellable(current.status)) cancelledSimilarTask(current) else null
     }
 
-    override suspend fun pauseSimilarAnalysis(stage: String) = withContext(Dispatchers.IO) {
-        val current = similarDao.analysisTask() ?: return@withContext
-        if (!SimilarAnalysisTaskStatus.isRunning(current.status)) return@withContext
-        similarDao.upsertAnalysisTask(
-            current.copy(
-                status = SimilarAnalysisTaskStatus.PAUSED,
-                cancelRequested = false,
-                stage = stage,
-                updatedAt = System.currentTimeMillis(),
+    override suspend fun pauseSimilarAnalysis(stage: String) = updateSimilarTask { current ->
+        when {
+            current.cancelRequested -> cancelledSimilarTask(current)
+            SimilarAnalysisTaskStatus.isRunning(current.status) -> current.copy(
+                status = SimilarAnalysisTaskStatus.PAUSED, stage = stage, updatedAt = System.currentTimeMillis(),
             )
-        )
+            else -> null
+        }
     }
+
+    private suspend fun updateSimilarTask(transform: (SimilarAnalysisTaskEntity) -> SimilarAnalysisTaskEntity?) {
+        db.withTransaction {
+            val current = similarDao.analysisTask() ?: return@withTransaction
+            transform(current)?.let { similarDao.upsertAnalysisTask(it) }
+        }
+    }
+
+    private fun cancelledSimilarTask(task: SimilarAnalysisTaskEntity) = task.copy(
+        status = SimilarAnalysisTaskStatus.CANCELLED,
+        cancelRequested = false,
+        stage = "检测已取消",
+        updatedAt = System.currentTimeMillis(),
+    )
 
     override suspend fun refreshMediaLibrary(options: MediaLibrarySyncOptions): Pair<Int, Int> =
         StartupTrace.asyncSection("kanleme.mediaLibrary.refresh") {
-            withContext(Dispatchers.IO) {
-        val syncStartedAt = System.currentTimeMillis()
-        val initialSyncSnapshot = runCatching { scanner.currentSyncSnapshot() }.getOrNull()
-        val previousSyncState = initialSyncSnapshot?.let { snapshot ->
-            mediaSyncStateDao.bySyncKey(snapshot.volumeName)
+            withContext(Dispatchers.IO) { catalogSyncMutex.withLock { syncMediaCatalog(options) } }
         }
-        val incrementalAfterGeneration = initialSyncSnapshot?.incrementalAfterGeneration(
-            previous = previousSyncState,
-            permissionScopeFingerprint = options.permissionScopeFingerprint,
-            allowIncrementalSync = options.allowIncrementalSync,
+
+    private suspend fun syncMediaCatalog(options: MediaLibrarySyncOptions): Pair<Int, Int> {
+        val access = scanner.currentAccess()
+        check(options.permissionScopeFingerprint.isBlank() || options.permissionScopeFingerprint == access.key)
+        val markMissingPhotos = options.markMissingPhotos && access.canReadImages
+        val markMissingVideos = options.markMissingVideos && access.canReadVideos
+        val startedAt = System.currentTimeMillis()
+        val epochs = scanner.currentIdentityEpochs()
+        val snapshot = runCatching { scanner.currentSyncSnapshot(epochs) }.getOrNull()
+        val previous = snapshot?.let { mediaSyncStateDao.bySyncKey(it.volumeName) }
+        val afterGeneration = snapshot?.incrementalAfterGeneration(
+            previous, access.key, options.allowIncrementalSync && markMissingPhotos && markMissingVideos,
         )
-        val isIncrementalSync = incrementalAfterGeneration != null
-        val throughGeneration = if (isIncrementalSync) initialSyncSnapshot?.generation else null
-        val hasGenerationChanges = previousSyncState?.let { previous ->
-            initialSyncSnapshot?.let { current ->
-                isIncrementalSync && current.generation > previous.lastGeneration
-            }
-        } ?: false
+        val incremental = afterGeneration != null
+        val throughGeneration = snapshot?.generation?.takeIf { incremental }
+        val hasGenerationChanges = afterGeneration != null && throughGeneration != null && throughGeneration > afterGeneration
 
-        // A committed running checkpoint makes cancellation and process death conservative:
-        // the next invocation rejects incremental resume and performs a full scan.
-        initialSyncSnapshot?.let { snapshot ->
-            db.withTransaction {
-                mediaSyncStateDao.upsert(
-                    MediaSyncStateEntity(
-                        syncKey = snapshot.volumeName,
-                        volumeName = snapshot.volumeName,
-                        mediaStoreVersion = snapshot.mediaStoreVersion,
-                        lastGeneration = previousSyncState?.lastGeneration ?: -1L,
-                        permissionScopeFingerprint = options.permissionScopeFingerprint,
-                        updatedAt = syncStartedAt,
-                        checkpointState = MediaSyncCheckpointState.RUNNING,
-                        checkpointGeneration = snapshot.generation,
-                    ),
-                )
-            }
+        val running = snapshot?.let {
+            MediaSyncStateEntity(
+                syncKey = it.volumeName,
+                volumeName = it.volumeName,
+                mediaStoreVersion = it.mediaStoreVersion,
+                lastGeneration = previous?.lastGeneration ?: -1L,
+                permissionScopeFingerprint = access.key,
+                updatedAt = startedAt,
+                checkpointState = MediaSyncCheckpointState.RUNNING,
+                checkpointGeneration = it.generation,
+            )
         }
-        // Scan images and videos independently. A slow or failing image provider row should not
-        // prevent the video library from being discovered, and vice versa. This also protects the
-        // first permission sync from showing an empty library just because one MediaStore query failed.
-        val photoScan = try {
-            Result.success(scanner.scanImages(afterGeneration = incrementalAfterGeneration, throughGeneration = throughGeneration).distinctBy { it.mediaStoreId })
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Throwable) {
-            Result.failure(failure)
-        }
-        val videoScan = try {
-            Result.success(scanner.scanVideos(afterGeneration = incrementalAfterGeneration, throughGeneration = throughGeneration).distinctBy { it.mediaStoreId })
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Throwable) {
-            Result.failure(failure)
-        }
-        if (photoScan.isFailure && videoScan.isFailure) {
-            throw photoScan.exceptionOrNull() ?: videoScan.exceptionOrNull() ?: IllegalStateException("媒体库同步失败")
-        }
-        val scannedPhotosRaw = photoScan.getOrElse { emptyList() }
-        val scannedVideosRaw = videoScan.getOrElse { emptyList() }
-        val (scannedPhotos, scannedVideos) = linkSeparateDynamicPhotoPairs(scannedPhotosRaw, scannedVideosRaw)
+        if (running != null) mediaSyncStateDao.upsert(running)
+        val photoScan = runCatching {
+            scanner.scanImages(afterGeneration = afterGeneration, throughGeneration = throughGeneration, epochs = epochs)
+                .distinctBy { it.mediaStoreId }
+        }.onFailure { if (it is CancellationException) throw it }
+        val videoScan = runCatching {
+            scanner.scanVideos(afterGeneration = afterGeneration, throughGeneration = throughGeneration, epochs = epochs)
+                .distinctBy { it.mediaStoreId }
+        }.onFailure { if (it is CancellationException) throw it }
+        val (photos, videos) = linkSeparateDynamicPhotoPairs(photoScan.getOrDefault(emptyList()), videoScan.getOrDefault(emptyList()))
+
+        currentCoroutineContext().ensureActive()
+        val unavailablePhotos = runCatching {
+            if (hasGenerationChanges && photoScan.isSuccess) scanner.findUnavailableImageIds(photoDao.activeMediaStoreIds())
+            else emptySet()
+        }.onFailure { if (it is CancellationException) throw it }
+        val unavailableVideos = runCatching {
+            if (hasGenerationChanges && videoScan.isSuccess) scanner.findUnavailableVideoIds(videoDao.activeMediaStoreIds())
+            else emptySet()
+        }.onFailure { if (it is CancellationException) throw it }
+        val systemPhotos = runCatching { scanner.readSystemTrash(photos = true, epochs = epochs) }
+        val systemVideos = runCatching { scanner.readSystemTrash(photos = false, epochs = epochs) }
+        check(scanner.currentIdentityEpochs() == epochs)
         val now = System.currentTimeMillis()
-        val endSyncSnapshot = if (photoScan.isSuccess && videoScan.isSuccess) {
-            runCatching { scanner.currentSyncSnapshot() }.getOrNull()
-        } else {
-            null
-        }
-        var deletionProbeFailed = false
-        val completedSyncSnapshot = if (endSyncSnapshot == null) {
-            null
-        } else if (initialSyncSnapshot == null) {
-            endSyncSnapshot
-        } else {
-            initialSyncSnapshot
-        }
-
-        val existingPhotos = if (scannedPhotos.isEmpty()) {
-            emptyMap()
-        } else {
-            scannedPhotos
-                .map { it.mediaStoreId }
-                .chunked(SQLITE_BIND_BATCH_SIZE)
-                .flatMap { photoDao.byMediaStoreIds(it) }
-                .associateBy { it.mediaStoreId }
-        }
-        val existingVideos = if (scannedVideos.isEmpty()) {
-            emptyMap()
-        } else {
-            scannedVideos
-                .map { it.mediaStoreId }
-                .chunked(SQLITE_BIND_BATCH_SIZE)
-                .flatMap { videoDao.byMediaStoreIds(it) }
-                .associateBy { it.mediaStoreId }
-        }
-
-        val mergedPhotos = scannedPhotos.map { fresh ->
-            val old = existingPhotos[fresh.mediaStoreId]
-            if (old == null) {
-                fresh
-            } else {
-                fresh.copy(
-                    id = old.id,
-                    processingStatus = old.processingStatus,
-                    deletionStatus = old.deletionStatus,
-                    processedAt = old.processedAt,
-                    deletedAt = old.deletedAt,
-                    deleteError = old.deleteError,
-                    createdAt = old.createdAt,
-                    updatedAt = now,
-                )
-            }
-        }
-        val mergedVideos = scannedVideos.map { fresh ->
-            val old = existingVideos[fresh.mediaStoreId]
-            if (old == null) {
-                fresh
-            } else {
-                fresh.copy(
-                    id = old.id,
-                    processingStatus = old.processingStatus,
-                    deletionStatus = old.deletionStatus,
-                    processedAt = old.processedAt,
-                    deletedAt = old.deletedAt,
-                    deleteError = old.deleteError,
-                    createdAt = old.createdAt,
-                    updatedAt = now,
-                )
-            }
-        }
-
-        val unavailablePhotoIds = if (hasGenerationChanges && options.markMissingPhotos && photoScan.isSuccess) {
-            currentCoroutineContext().ensureActive()
-            try {
-                scanner.findUnavailableImageIds(photoDao.activeMediaStoreIds())
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Throwable) {
-                deletionProbeFailed = true
-                emptySet()
-            }
-        } else {
-            emptySet()
-        }
-        val unavailableVideoIds = if (hasGenerationChanges && options.markMissingVideos && videoScan.isSuccess) {
-            currentCoroutineContext().ensureActive()
-            try {
-                scanner.findUnavailableVideoIds(videoDao.activeMediaStoreIds())
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Throwable) {
-                deletionProbeFailed = true
-                emptySet()
-            }
-        } else {
-            emptySet()
-        }
 
         db.withTransaction {
-            if (photoScan.isSuccess) {
-                if (options.markMissingPhotos && !isIncrementalSync) photoDao.markAllMissing(now)
-                unavailablePhotoIds.toList().chunked(SQLITE_BIND_BATCH_SIZE).forEach { ids ->
-                    if (ids.isNotEmpty()) photoDao.markMissingByMediaStoreIds(ids, now)
+            check(scanner.currentAccess().key == access.key)
+            if (!markMissingPhotos) photoDao.hideForLimitedAccess()
+            else if (!incremental && photoScan.isSuccess) photoDao.markAllMissing(now)
+            if (!markMissingVideos) videoDao.hideForLimitedAccess()
+            else if (!incremental && videoScan.isSuccess) videoDao.markAllMissing(now)
+
+            systemPhotos.getOrNull()?.let { states ->
+                photoDao.hideSystemTrashBeforeRevalidation()
+                states.keys.toList().chunked(SQLITE_BIND_BATCH_SIZE).forEach { ids ->
+                    val verified = photoDao.byMediaStoreIds(ids).filter { photo ->
+                        val live = states.getValue(photo.mediaStoreId)
+                        photo.deletionStatus == DeletionStatus.TRASHED &&
+                            photo.mediaIdentity.verifies(live.identity, photo.displayName == live.displayName && photo.size == live.sizeBytes)
+                    }
+                    photoDao.showReadableSystemTrash(verified.map { it.mediaStoreId })
+                    verified.forEach { photo ->
+                        states.getValue(photo.mediaStoreId).expiresAt?.let { trashDao.recordSystemExpiry(photo.id, "photo", it) }
+                    }
                 }
-                if (mergedPhotos.isNotEmpty()) photoDao.upsertAll(mergedPhotos)
             }
-            if (videoScan.isSuccess) {
-                if (options.markMissingVideos && !isIncrementalSync) videoDao.markAllMissing(now)
-                unavailableVideoIds.toList().chunked(SQLITE_BIND_BATCH_SIZE).forEach { ids ->
-                    if (ids.isNotEmpty()) videoDao.markMissingByMediaStoreIds(ids, now)
+            systemVideos.getOrNull()?.let { states ->
+                videoDao.hideSystemTrashBeforeRevalidation()
+                states.keys.toList().chunked(SQLITE_BIND_BATCH_SIZE).forEach { ids ->
+                    val verified = videoDao.byMediaStoreIds(ids).filter { video ->
+                        val live = states.getValue(video.mediaStoreId)
+                        video.deletionStatus == DeletionStatus.TRASHED &&
+                            video.mediaIdentity.verifies(live.identity, video.displayName == live.displayName && video.size == live.sizeBytes)
+                    }
+                    videoDao.showReadableSystemTrash(verified.map { it.mediaStoreId })
+                    verified.forEach { video ->
+                        states.getValue(video.mediaStoreId).expiresAt?.let { trashDao.recordSystemExpiry(video.id, "video", it) }
+                    }
                 }
-                if (mergedVideos.isNotEmpty()) videoDao.upsertAll(mergedVideos)
             }
-            if (!deletionProbeFailed) completedSyncSnapshot?.let { snapshot ->
+            unavailablePhotos.getOrDefault(emptySet()).toList().chunked(SQLITE_BIND_BATCH_SIZE).forEach {
+                photoDao.markMissingByMediaStoreIds(it, now)
+            }
+            unavailableVideos.getOrDefault(emptySet()).toList().chunked(SQLITE_BIND_BATCH_SIZE).forEach {
+                videoDao.markMissingByMediaStoreIds(it, now)
+            }
+
+            // Re-read each row inside the write transaction. A concurrent swipe, undo, or
+            // archive owns newer app state, even if the provider scan was already in flight.
+            photos.chunked(SQLITE_BIND_BATCH_SIZE).forEach { batch ->
+                val existing = photoDao.byMediaStoreIds(batch.map { it.mediaStoreId }).associateBy { it.mediaStoreId }
+                val inserts = mutableListOf<PhotoEntity>()
+                val updates = mutableListOf<PhotoEntity>()
+                for (fresh in batch) {
+                    val old = existing[fresh.mediaStoreId]
+                    if (old == null || !old.mediaIdentity.matchesCatalogRow(fresh.mediaIdentity)) {
+                        if (old != null) photoDao.retireReplacedMedia(old.id, now)
+                        inserts += fresh
+                    } else {
+                        val merged = old.mergeCatalogMetadata(fresh, startedAt, incremental)
+                        if (merged != old) updates += merged
+                    }
+                }
+                if (inserts.isNotEmpty()) photoDao.insertCatalogRows(inserts)
+                if (updates.isNotEmpty()) photoDao.updateCatalogRows(updates)
+            }
+            videos.chunked(SQLITE_BIND_BATCH_SIZE).forEach { batch ->
+                val existing = videoDao.byMediaStoreIds(batch.map { it.mediaStoreId }).associateBy { it.mediaStoreId }
+                val inserts = mutableListOf<VideoEntity>()
+                val updates = mutableListOf<VideoEntity>()
+                for (fresh in batch) {
+                    val old = existing[fresh.mediaStoreId]
+                    if (old == null || !old.mediaIdentity.matchesCatalogRow(fresh.mediaIdentity)) {
+                        if (old != null) videoDao.retireReplacedMedia(old.id, now)
+                        inserts += fresh
+                    } else {
+                        val merged = old.mergeCatalogMetadata(fresh, startedAt, incremental)
+                        if (merged != old) updates += merged
+                    }
+                }
+                if (inserts.isNotEmpty()) videoDao.insertCatalogRows(inserts)
+                if (updates.isNotEmpty()) videoDao.updateCatalogRows(updates)
+            }
+
+            if (running != null && photoScan.isSuccess && videoScan.isSuccess &&
+                unavailablePhotos.isSuccess && unavailableVideos.isSuccess &&
+                systemPhotos.isSuccess && systemVideos.isSuccess
+            ) {
                 mediaSyncStateDao.upsert(
-                    MediaSyncStateEntity(
-                        syncKey = snapshot.volumeName,
-                        volumeName = snapshot.volumeName,
-                        mediaStoreVersion = snapshot.mediaStoreVersion,
-                        lastGeneration = snapshot.generation,
-                        permissionScopeFingerprint = options.permissionScopeFingerprint,
+                    running.copy(
+                        lastGeneration = running.checkpointGeneration,
                         updatedAt = now,
                         checkpointState = MediaSyncCheckpointState.COMPLETE,
-                        checkpointGeneration = snapshot.generation,
                     ),
                 )
             }
         }
-                mergedPhotos.size to mergedVideos.size
-            }
+        if (markMissingPhotos && photoScan.isFailure || videoScan.isFailure && photoScan.isFailure) {
+            throw requireNotNull(photoScan.exceptionOrNull())
         }
-
-
-    private fun linkSeparateDynamicPhotoPairs(
-        photos: List<PhotoEntity>,
-        videos: List<VideoEntity>,
-    ): Pair<List<PhotoEntity>, List<VideoEntity>> {
-        if (photos.isEmpty() || videos.isEmpty()) return photos to videos
-        val shortVideosByKey = videos
-            .filter { video -> video.duration in 500L..12_000L && video.size in 1L..80L * 1024L * 1024L }
-            .groupBy { video -> dynamicPairKey(video.folderPath, video.displayName) }
-
-        val pairedVideoIds = mutableSetOf<Long>()
-        val patchedPhotos = photos.map { photo ->
-            val key = dynamicPairKey(photo.folderPath, photo.displayName)
-            val companion = shortVideosByKey[key]
-                ?.firstOrNull { video -> video.folderPath == photo.folderPath || video.folderName == photo.folderName }
-            if (companion != null) {
-                pairedVideoIds += companion.mediaStoreId
-                photo.copy(
-                    isMotionPhoto = true,
-                    motionVideoUri = companion.uri,
-                    isSeparateVideo = true,
-                    motionPhotoNeedsDetection = true,
-                )
-            } else {
-                photo
-            }
-        }
-        val patchedVideos = videos.map { video ->
-            if (video.mediaStoreId in pairedVideoIds) video.copy(isMotionPhotoVideo = true) else video
-        }
-        return patchedPhotos to patchedVideos
+        if (markMissingVideos && videoScan.isFailure) throw requireNotNull(videoScan.exceptionOrNull())
+        return photos.size to videos.size
     }
 
-    private fun dynamicPairKey(folderPath: String?, displayName: String): String {
-        val folder = folderPath.orEmpty().trim('/').lowercase(Locale.ROOT)
-        val rawStem = displayName.substringBeforeLast('.', displayName).lowercase(Locale.ROOT)
-        val stem = rawStem
-            .removeSuffix("_mp")
-            .removeSuffix("_motion")
-            .removeSuffix("_live")
-            .removeSuffix("_dynamic")
-            .removeSuffix("_video")
-            .removeSuffix("-motion")
-            .removeSuffix("-live")
-            .removeSuffix("-video")
-        return folder + "|" + stem
-    }
-
-    override suspend fun loadPhotoDeck(scope: CleaningScope): List<PhotoEntity> = withContext(Dispatchers.IO) {
+    override suspend fun loadPhotoDeck(scope: CleaningScope, resultLimit: Int): List<PhotoEntity> = withContext(Dispatchers.IO) {
+        if (resultLimit <= 0) return@withContext emptyList()
         val settings = settingsRepository.settings.first()
         val range = if (scope.dateMode.startsWith(PhotoDateRange.PREFIX)) {
             val selectedDates = PhotoDateRange.fromDateMode(scope.dateMode) ?: return@withContext emptyList()
@@ -591,38 +499,72 @@ class AppRepositoryImpl @Inject constructor(
                 ?: scope.sessionTarget.takeIf { it > 0 }
                 ?: settings.photoBatchSize
             ).coerceAtLeast(1)
+        val count = minOf(loadLimit, resultLimit)
         val randomMode = scope.sortOrder == "random"
         val randomQueryLimit = if (loadLimit <= 24) {
             (loadLimit * 120).coerceIn(240, 1200)
         } else {
             (loadLimit * 18).coerceIn(4000, 16000)
         }
-        val queryLimit = if (settings.excludedFolderPaths.isEmpty()) {
-            when {
-                randomMode -> randomQueryLimit
-                else -> (loadLimit * 6).coerceAtLeast(120)
+        val queryLimit = if (randomMode) randomQueryLimit else count
+        val queryNow = System.currentTimeMillis()
+        val folderPath = scope.folderPaths.firstOrNull()
+        val todayOnly = scope.todayInHistory || scope.dateMode == "today_history"
+        val months = monthTokens.ifEmpty { listOf("") }
+
+        if (randomMode && count < loadLimit) {
+            // Preserve the random candidate pool, then fetch full metadata for the selected cards only.
+            return@withContext db.withTransaction {
+                val candidates = loadFolderFilteredCandidates(
+                    queryLimit, settings.excludedFolderPaths, PhotoDeckCandidate::folderPath,
+                ) { limit, offset ->
+                    photoDao.nextFilteredDeckCandidates(
+                        folderPath = folderPath,
+                        startMillis = range?.first,
+                        endMillis = range?.second,
+                        multiMonthEnabled = monthTokens.isNotEmpty(),
+                        monthTokens = months,
+                        mediaType = scope.mediaType,
+                        randomOrder = true,
+                        randomSeed = scope.randomSeed,
+                        todayOnly = todayOnly,
+                        now = queryNow,
+                        limit = limit,
+                        offset = offset,
+                    )
+                }
+                val ids = spreadRandomPhotosForCleaning(candidates, scope.randomSeed, count) { photo, calendar ->
+                    photoShuffleKey(photo.mediaStoreId, photo.dateTaken, photo.folderPath, photo.folderName, calendar)
+                }.map { it.id }
+                val photosById = ids.chunked(SQLITE_BIND_BATCH_SIZE)
+                    .flatMap { photoDao.byIds(it) }
+                    .associateBy { it.id }
+                ids.mapNotNull(photosById::get)
+            }
+        }
+
+        val photos = loadFolderFilteredCandidates(queryLimit, settings.excludedFolderPaths, PhotoEntity::folderPath) { limit, offset ->
+            photoDao.nextFilteredBatch(
+                folderPath = folderPath,
+                startMillis = range?.first,
+                endMillis = range?.second,
+                multiMonthEnabled = monthTokens.isNotEmpty(),
+                monthTokens = months,
+                mediaType = scope.mediaType,
+                randomOrder = randomMode,
+                randomSeed = scope.randomSeed,
+                todayOnly = todayOnly,
+                now = queryNow,
+                limit = limit,
+                offset = offset,
+            )
+        }
+        if (randomMode) {
+            spreadRandomPhotosForCleaning(photos, scope.randomSeed, count) { photo, calendar ->
+                photoShuffleKey(photo.mediaStoreId, photo.dateTaken, photo.folderPath, photo.folderName, calendar)
             }
         } else {
-            if (randomMode) (randomQueryLimit * 2).coerceAtMost(24000) else 20000
-        }
-        val photos = photoDao.nextFilteredBatch(
-            folderPath = scope.folderPaths.firstOrNull(),
-            startMillis = range?.first,
-            endMillis = range?.second,
-            multiMonthEnabled = monthTokens.isNotEmpty(),
-            monthTokens = monthTokens.ifEmpty { listOf("") },
-            mediaType = scope.mediaType,
-            randomOrder = randomMode,
-            randomSeed = scope.randomSeed,
-            todayOnly = scope.todayInHistory,
-            limit = queryLimit,
-        )
-            .filter { dateModeMatches(it.dateTaken, scope.dateMode) }
-            .filterNot { isExcludedFolder(it.folderPath, settings.excludedFolderPaths) }
-        if (randomMode) {
-            spreadRandomPhotosForCleaning(photos, scope.randomSeed, loadLimit)
-        } else {
-            photos.take(loadLimit)
+            photos
         }
     }
 
@@ -635,23 +577,24 @@ class AppRepositoryImpl @Inject constructor(
                 ?: scope.sessionTarget.takeIf { it > 0 }
                 ?: settings.videoBatchSize
             ).coerceAtLeast(1)
-        val queryLimit = if (settings.excludedFolderPaths.isEmpty()) {
-            (loadLimit * 6).coerceAtLeast(120)
-        } else {
-            5000
+        val randomMode = scope.sortOrder == "random"
+        val queryLimit = if (randomMode) (loadLimit * 6).coerceAtLeast(120) else loadLimit
+        val queryNow = System.currentTimeMillis()
+        val videos = loadFolderFilteredCandidates(queryLimit, settings.excludedFolderPaths, VideoEntity::folderPath) { limit, offset ->
+            videoDao.nextFilteredBatch(
+                folderPath = scope.folderPaths.firstOrNull(),
+                startMillis = range?.first,
+                endMillis = range?.second,
+                multiMonthEnabled = monthTokens.isNotEmpty(),
+                monthTokens = monthTokens.ifEmpty { listOf("") },
+                randomOrder = randomMode,
+                randomSeed = scope.randomSeed,
+                limit = limit,
+                offset = offset,
+                todayOnly = scope.todayInHistory || scope.dateMode == "today_history",
+                now = queryNow,
+            )
         }
-        val videos = videoDao.nextFilteredBatch(
-            folderPath = scope.folderPaths.firstOrNull(),
-            startMillis = range?.first,
-            endMillis = range?.second,
-            multiMonthEnabled = monthTokens.isNotEmpty(),
-            monthTokens = monthTokens.ifEmpty { listOf("") },
-            randomOrder = scope.sortOrder == "random",
-            randomSeed = scope.randomSeed,
-            limit = queryLimit,
-        )
-            .filter { dateModeMatches(it.dateTaken, scope.dateMode) }
-            .filterNot { isExcludedFolder(it.folderPath, settings.excludedFolderPaths) }
         if (scope.sortOrder == "random") {
             spreadRandomVideosByFolder(videos, scope.randomSeed, loadLimit)
         } else {
@@ -659,11 +602,36 @@ class AppRepositoryImpl @Inject constructor(
         }
     }
 
-    private data class ShufflePhotoBucket(
+    private suspend fun <T> loadFolderFilteredCandidates(
+        target: Int,
+        excludedRules: Set<String>,
+        folderPath: (T) -> String,
+        loadPage: suspend (limit: Int, offset: Int) -> List<T>,
+    ): List<T> {
+        if (excludedRules.isEmpty()) return loadPage(target, 0)
+        // Read a consistent ordering while walking past excluded rows.
+        return db.withTransaction {
+            val candidates = ArrayList<T>(target)
+            val pageSize = target.coerceIn(256, 2048)
+            var offset = 0
+            while (candidates.size < target) {
+                val page = loadPage(pageSize, offset)
+                for (item in page) {
+                    if (!isExcludedFolder(folderPath(item), excludedRules)) candidates += item
+                    if (candidates.size == target) break
+                }
+                if (page.size < pageSize) break
+                offset += page.size
+            }
+            candidates
+        }
+    }
+
+    private data class ShufflePhotoBucket<T>(
         val dayKey: String,
         val monthKey: String,
         val folderKey: String,
-        val photos: MutableList<PhotoEntity>,
+        val photos: MutableList<T>,
     )
 
     private data class ShufflePhotoKey(
@@ -677,15 +645,17 @@ class AppRepositoryImpl @Inject constructor(
         val videos: MutableList<VideoEntity>,
     )
 
-    private fun spreadRandomPhotosForCleaning(
-        photos: List<PhotoEntity>,
+    private fun <T> spreadRandomPhotosForCleaning(
+        photos: List<T>,
         randomSeed: Long,
         limit: Int,
-    ): List<PhotoEntity> {
+        shuffleKey: (T, Calendar) -> ShufflePhotoKey,
+    ): List<T> {
         if (photos.size <= 2 || limit <= 0) return photos.take(limit.coerceAtLeast(0))
         val random = Random(randomSeed xor (photos.size.toLong() * 1_103_515_245L))
+        val calendar = Calendar.getInstance()
         val buckets = photos
-            .groupBy { photoShuffleKey(it) }
+            .groupBy { shuffleKey(it, calendar) }
             .map { (key, bucketPhotos) ->
                 val shuffled = bucketPhotos.toMutableList()
                 java.util.Collections.shuffle(shuffled, random)
@@ -699,7 +669,7 @@ class AppRepositoryImpl @Inject constructor(
             .toMutableList()
         java.util.Collections.shuffle(buckets, random)
 
-        val result = ArrayList<PhotoEntity>(limit.coerceAtMost(photos.size))
+        val result = ArrayList<T>(limit.coerceAtMost(photos.size))
         val recentDays = ArrayDeque<String>()
         val recentMonths = ArrayDeque<String>()
         val recentFolders = ArrayDeque<String>()
@@ -729,27 +699,26 @@ class AppRepositoryImpl @Inject constructor(
         return result
     }
 
-    private fun photoShuffleKey(photo: PhotoEntity): ShufflePhotoKey {
-        val folderKey = photoShuffleFolderKey(photo)
-        if (photo.dateTaken <= 0L) {
-            val group = Math.floorMod(photo.mediaStoreId, 31L).toString().padStart(2, '0')
+    private fun photoShuffleKey(
+        mediaStoreId: Long,
+        dateTaken: Long,
+        folderPath: String,
+        folderName: String,
+        calendar: Calendar,
+    ): ShufflePhotoKey {
+        val folderKey = folderPath.trim().trim('/').lowercase(Locale.ROOT).ifBlank {
+            folderName.trim().lowercase(Locale.ROOT).ifBlank { "unknown-" + Math.floorMod(mediaStoreId, 17L) }
+        }
+        if (dateTaken <= 0L) {
+            val group = Math.floorMod(mediaStoreId, 31L).toString().padStart(2, '0')
             return ShufflePhotoKey(dayKey = "unknown-" + group, monthKey = "unknown", folderKey = folderKey)
         }
-        val cal = Calendar.getInstance().apply { timeInMillis = photo.dateTaken }
-        val year = cal.get(Calendar.YEAR).toString()
-        val month = (cal.get(Calendar.MONTH) + 1).toString().padStart(2, '0')
-        val day = cal.get(Calendar.DAY_OF_MONTH).toString().padStart(2, '0')
+        calendar.timeInMillis = dateTaken
+        val year = calendar.get(Calendar.YEAR).toString()
+        val month = (calendar.get(Calendar.MONTH) + 1).toString().padStart(2, '0')
+        val day = calendar.get(Calendar.DAY_OF_MONTH).toString().padStart(2, '0')
         val monthKey = year + "-" + month
         return ShufflePhotoKey(dayKey = monthKey + "-" + day, monthKey = monthKey, folderKey = folderKey)
-    }
-
-    private fun photoShuffleFolderKey(photo: PhotoEntity): String {
-        val normalized = photo.folderPath.trim().trim('/').lowercase(Locale.ROOT)
-        return normalized.ifBlank {
-            photo.folderName.trim().lowercase(Locale.ROOT).ifBlank {
-                "unknown-" + Math.floorMod(photo.mediaStoreId, 17L)
-            }
-        }
     }
 
     private fun spreadRandomVideosByFolder(
@@ -837,14 +806,22 @@ class AppRepositoryImpl @Inject constructor(
         systemTrashAuthorized: Boolean,
         appTrashOnly: Boolean,
     ): Long = withContext(Dispatchers.IO) {
-        val settings = if (action == SwipeAction.Delete) settingsRepository.settings.first() else null
+        val settings = if (action == SwipeAction.Delete && !appTrashOnly) settingsRepository.settings.first() else null
         val systemTrashRequested = action == SwipeAction.Delete &&
             !appTrashOnly && (settings?.deleteMode == DeleteMode.SYSTEM_TRASH || systemTrashAuthorized)
         if (systemTrashRequested && !systemTrashAuthorized) {
             throw IllegalStateException("系统回收站操作需要先完成用户确认")
         }
+        val systemExpiresAt = if (systemTrashRequested) {
+            inspectMedia(photo.mediaIdentity, photo.displayName, photo.size)?.also {
+                check(it.trashed) { "系统媒体尚未移入回收站" }
+            }?.expiresAt
+        } else null
         db.withTransaction {
             val current = photoDao.byId(photo.id) ?: return@withTransaction 0L
+            if (current.mediaStoreId <= 0L || !current.mediaIdentity.matchesCatalogRow(photo.mediaIdentity) ||
+                (!systemTrashAuthorized && (!current.accessVisible || current.missingSince != null))
+            ) return@withTransaction 0L
             val existingOperation = operationDao.lastByMediaAndAction(current.id, "photo", action.name)
             if (
                 isCleanupActionAlreadyApplied(action, current.processingStatus, current.deletionStatus) ||
@@ -891,8 +868,12 @@ class AppRepositoryImpl @Inject constructor(
                         listOf(current.id),
                         if (systemTrashRequested) DeletionStatus.TRASHED else DeletionStatus.PENDING,
                     )
+                    if (systemTrashRequested) {
+                        photoDao.clearMissingForMediaStoreIds(listOf(current.mediaStoreId))
+                        photoDao.showReadableSystemTrash(listOf(current.mediaStoreId))
+                    }
                     trashDao.deleteByMedia(current.id, "photo")
-                    trashDao.insert(current.toTrashItem())
+                    trashDao.insert(current.toTrashItem(systemTrashRequested, systemExpiresAt))
                     StatsAdjustment(
                         photoDelta = if (current.processingStatus == ProcessingStatus.UNPROCESSED) 1 else 0,
                         storageDelta = current.size.coerceAtLeast(0L),
@@ -931,8 +912,16 @@ class AppRepositoryImpl @Inject constructor(
         if (systemTrashRequested && !systemTrashAuthorized) {
             throw IllegalStateException("系统回收站操作需要先完成用户确认")
         }
+        val systemExpiresAt = if (systemTrashRequested) {
+            inspectMedia(video.mediaIdentity, video.displayName, video.size)?.also {
+                check(it.trashed) { "系统媒体尚未移入回收站" }
+            }?.expiresAt
+        } else null
         db.withTransaction {
             val current = videoDao.byId(video.id) ?: return@withTransaction 0L
+            if (current.mediaStoreId <= 0L || !current.mediaIdentity.matchesCatalogRow(video.mediaIdentity) ||
+                (!systemTrashAuthorized && (!current.accessVisible || current.missingSince != null))
+            ) return@withTransaction 0L
             val existingOperation = operationDao.lastByMediaAndAction(current.id, "video", action.name)
             if (
                 isCleanupActionAlreadyApplied(action, current.processingStatus, current.deletionStatus) ||
@@ -979,8 +968,12 @@ class AppRepositoryImpl @Inject constructor(
                         listOf(current.id),
                         if (systemTrashRequested) DeletionStatus.TRASHED else DeletionStatus.PENDING,
                     )
+                    if (systemTrashRequested) {
+                        videoDao.clearMissingForMediaStoreIds(listOf(current.mediaStoreId))
+                        videoDao.showReadableSystemTrash(listOf(current.mediaStoreId))
+                    }
                     trashDao.deleteByMedia(current.id, "video")
-                    trashDao.insert(current.toTrashItem())
+                    trashDao.insert(current.toTrashItem(systemTrashRequested, systemExpiresAt))
                     StatsAdjustment(
                         videoDelta = if (current.processingStatus == ProcessingStatus.UNPROCESSED) 1 else 0,
                         storageDelta = current.size.coerceAtLeast(0L),
@@ -1007,6 +1000,19 @@ class AppRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun commitVideoKeeps(videos: Collection<VideoEntity>): Set<Long> = withContext(Dispatchers.IO) {
+        db.withTransaction {
+            buildSet {
+                for (video in videos.distinctBy { it.id }) {
+                    val current = videoDao.byId(video.id) ?: continue
+                    if (current.processingStatus == ProcessingStatus.UNPROCESSED &&
+                        current.deletionStatus == DeletionStatus.NONE && handleVideoAction(video, SwipeAction.Keep) > 0L
+                    ) add(video.id)
+                }
+            }
+        }
+    }
+
     override suspend fun createMediaAuthorizationRequest(
         kind: MediaOperationKind,
         mediaUris: Collection<String>,
@@ -1020,30 +1026,105 @@ class AppRepositoryImpl @Inject constructor(
                 mediaUris = mediaUris,
                 isTrashed = kind == MediaOperationKind.TRASH || isTrashed,
             )
-            MediaOperationKind.PERMANENT_DELETE -> mediaStoreActions.createDeleteAuthorizationRequest(mediaUris)
+            MediaOperationKind.PERMANENT_DELETE -> error("永久删除必须从回收站发起")
         }
+    }
+
+    override suspend fun photoForMediaOperation(id: Long): PhotoEntity? =
+        photoDao.byId(id)?.takeIf { it.mediaStoreId > 0L }
+
+    override suspend fun videoForMediaOperation(id: Long): VideoEntity? =
+        videoDao.byId(id)?.takeIf { it.mediaStoreId > 0L }
+
+    override suspend fun trashForMediaOperation(ids: Collection<Long>): List<TrashItemEntity> =
+        ids.distinct().mapNotNull { trashDao.byId(it) }
+
+    override suspend fun visibleQueueIds(photoIds: List<Long>, videoIds: List<Long>): Pair<Set<Long>, Set<Long>> =
+        db.withTransaction {
+            photoIds.distinct().chunked(SQLITE_BIND_BATCH_SIZE).flatMap { photoDao.visibleQueueIds(it) }.toSet() to
+                videoIds.distinct().chunked(SQLITE_BIND_BATCH_SIZE).flatMap { videoDao.visibleQueueIds(it) }.toSet()
+        }
+
+    override suspend fun readableMediaUris(uris: Collection<String>): Set<String> = withContext(Dispatchers.IO) {
+        val epochs = scanner.currentIdentityEpochs()
+        uris.distinct().filterTo(mutableSetOf()) { uri ->
+            currentCoroutineContext().ensureActive()
+            runCatching { scanner.readLiveMedia(uri, epochs)?.trashed == false }.getOrDefault(false)
+        }
+    }
+
+    override suspend fun inspectMedia(identity: MediaIdentity, displayName: String, size: Long): LiveMediaState? =
+        withContext(Dispatchers.IO) { inspectMedia(identity, displayName, size, scanner.currentIdentityEpochs()) }
+
+    private fun inspectMedia(
+        identity: MediaIdentity,
+        displayName: String,
+        size: Long,
+        epochs: Map<String, String?>,
+    ): LiveMediaState? {
+        val live = scanner.readLiveMedia(identity.uri, epochs) ?: return null
+        check(identity.verifies(live.identity, live.displayName == displayName && live.sizeBytes == size)) {
+            "媒体身份已变化，请刷新媒体库后重试"
+        }
+        return live
+    }
+
+    private suspend fun trashIdentity(item: TrashItemEntity): MediaIdentity {
+        val identity = when (item.mediaType) {
+            "photo" -> photoForMediaOperation(item.mediaId)?.takeIf {
+                it.mediaStoreId == item.mediaStoreId && it.deletionStatus in TRASH_STATUSES
+            }?.mediaIdentity
+            "video" -> videoForMediaOperation(item.mediaId)?.takeIf {
+                it.mediaStoreId == item.mediaStoreId && it.deletionStatus in TRASH_STATUSES
+            }?.mediaIdentity
+            else -> null
+        }
+        val address = identity?.let { MediaAddress.parse(it.uri) }
+        check(address != null && MediaAddress.parse(item.uri)?.isAliasOf(address) == true) {
+            "回收站中的媒体身份已失效"
+        }
+        return requireNotNull(identity)
+    }
+
+    private fun canVerifyAbsence(identity: MediaIdentity, epochs: Map<String, String?>): Boolean {
+        val address = MediaAddress.parse(identity.uri) ?: return false
+        val access = scanner.currentAccess()
+        val fullForType = if (address.collection == "images") access.canReadImages else access.canReadVideos
+        val volume = if (address.volume == "external") epochs.keys.singleOrNull() else address.volume
+        return fullForType && volume in epochs &&
+            (identity.epoch == null || identity.epoch == epochs[volume])
     }
 
     override suspend fun prepareTrashRestore(trashIds: Collection<Long>): TrashRestoreAuthorizationPlan =
         withContext(Dispatchers.IO) {
-            val items = trashIds.distinct().mapNotNull { trashDao.byId(it) }
-            val systemTrashItems = items.filter { isTrashItemInSystemTrash(it) }
-            val systemTrashIds = systemTrashItems.map { it.id }.toSet()
-            val localOnlyIds = items.filterNot { it.id in systemTrashIds }.map { it.id }
-            val authorization = if (systemTrashItems.isEmpty()) {
-                MediaAuthorizationResult.Completed
-            } else {
-                createMediaAuthorizationRequest(
-                    kind = MediaOperationKind.RESTORE,
-                    mediaUris = systemTrashItems.map { it.uri },
-                )
+            val localIds = mutableListOf<Long>()
+            val systemUris = linkedMapOf<Long, String>()
+            val epochs = scanner.currentIdentityEpochs()
+            for (item in trashForMediaOperation(trashIds)) {
+                val identity = trashIdentity(item)
+                val live = inspectMedia(identity, item.displayName, item.size, epochs)
+                    ?: error("回收站中的文件已移除或当前权限无法访问")
+                if (live.trashed) systemUris[item.id] = live.identity.uri else localIds += item.id
             }
-            TrashRestoreAuthorizationPlan(
-                localOnlyTrashIds = localOnlyIds,
-                systemTrashIds = systemTrashItems.map { it.id },
-                authorization = authorization,
-            )
+            val result = if (systemUris.isEmpty()) MediaAuthorizationResult.Completed else
+                mediaStoreActions.createTrashAuthorizationRequest(systemUris.values, isTrashed = false)
+            TrashRestoreAuthorizationPlan(localIds, systemUris.keys.toList(), result)
         }
+
+    override suspend fun preparePermanentDelete(trashIds: Collection<Long>): MediaAuthorizationResult = withContext(Dispatchers.IO) {
+        val epochs = scanner.currentIdentityEpochs()
+        val uris = mutableListOf<String>()
+        for (item in trashForMediaOperation(trashIds)) {
+            val identity = trashIdentity(item)
+            val live = inspectMedia(identity, item.displayName, item.size, epochs)
+            if (live != null) uris += live.identity.uri
+            else if (!canVerifyAbsence(identity, epochs)) {
+                return@withContext MediaAuthorizationResult.Failed("当前权限无法确认回收站文件的身份")
+            }
+        }
+        if (uris.isEmpty()) MediaAuthorizationResult.Completed
+        else mediaStoreActions.createDeleteAuthorizationRequest(uris)
+    }
 
     override suspend fun movePhotoToFolder(
         photo: PhotoEntity,
@@ -1052,10 +1133,19 @@ class AppRepositoryImpl @Inject constructor(
     ): MovePhotoResult = withContext(Dispatchers.IO) {
         if (!writeAuthorized) return@withContext MovePhotoResult(false, "移动媒体需要先完成系统写入授权")
         val normalizedPath = MediaStoreActions.normalizeRelativePath(targetRelativePath)
-        when (val result = mediaStoreActions.moveMediaToFolder(photo.uri, normalizedPath)) {
+        val before = photoDao.byId(photo.id)?.takeIf {
+            it.mediaStoreId > 0L && it.mediaIdentity.matchesCatalogRow(photo.mediaIdentity)
+        } ?: return@withContext MovePhotoResult(false, "媒体状态已改变，请重新选择")
+        val live = inspectMedia(before.mediaIdentity, before.displayName, before.size)
+            ?: return@withContext MovePhotoResult(false, "媒体文件已移除或当前权限无法访问")
+        if (live.trashed) return@withContext MovePhotoResult(false, "请先将媒体从回收站恢复")
+        val move = if (live.relativePath == normalizedPath) MediaOperationResult.Success else
+            mediaStoreActions.moveMediaToFolder(live.identity.uri, normalizedPath)
+        when (move) {
             MediaOperationResult.Success -> {
                 db.withTransaction {
-                    val current = photoDao.byId(photo.id) ?: photo
+                    val current = photoDao.byId(photo.id) ?: return@withTransaction
+                    if (current.mediaStoreId <= 0L || !current.mediaIdentity.matchesCatalogRow(live.identity)) return@withTransaction
                     if (current.relativePath != normalizedPath) {
                         photoDao.updateFolder(
                             id = photo.id,
@@ -1091,7 +1181,7 @@ class AppRepositoryImpl @Inject constructor(
                 }
                 MovePhotoResult(true, "已移动到 " + MediaStoreActions.folderNameOf(normalizedPath))
             }
-            is MediaOperationResult.Failed -> MovePhotoResult(false, result.reason)
+            is MediaOperationResult.Failed -> MovePhotoResult(false, move.reason)
         }
     }
 
@@ -1102,10 +1192,19 @@ class AppRepositoryImpl @Inject constructor(
     ): MovePhotoResult = withContext(Dispatchers.IO) {
         if (!writeAuthorized) return@withContext MovePhotoResult(false, "移动媒体需要先完成系统写入授权")
         val normalizedPath = MediaStoreActions.normalizeRelativePath(targetRelativePath)
-        when (val result = mediaStoreActions.moveMediaToFolder(video.uri, normalizedPath)) {
+        val before = videoDao.byId(video.id)?.takeIf {
+            it.mediaStoreId > 0L && it.mediaIdentity.matchesCatalogRow(video.mediaIdentity)
+        } ?: return@withContext MovePhotoResult(false, "媒体状态已改变，请重新选择")
+        val live = inspectMedia(before.mediaIdentity, before.displayName, before.size)
+            ?: return@withContext MovePhotoResult(false, "媒体文件已移除或当前权限无法访问")
+        if (live.trashed) return@withContext MovePhotoResult(false, "请先将媒体从回收站恢复")
+        val move = if (live.relativePath == normalizedPath) MediaOperationResult.Success else
+            mediaStoreActions.moveMediaToFolder(live.identity.uri, normalizedPath)
+        when (move) {
             MediaOperationResult.Success -> {
                 db.withTransaction {
-                    val current = videoDao.byId(video.id) ?: video
+                    val current = videoDao.byId(video.id) ?: return@withTransaction
+                    if (current.mediaStoreId <= 0L || !current.mediaIdentity.matchesCatalogRow(live.identity)) return@withTransaction
                     if (current.folderPath != normalizedPath) {
                         videoDao.updateFolder(
                             id = video.id,
@@ -1141,7 +1240,7 @@ class AppRepositoryImpl @Inject constructor(
                 }
                 MovePhotoResult(true, "已移动到 " + MediaStoreActions.folderNameOf(normalizedPath))
             }
-            is MediaOperationResult.Failed -> MovePhotoResult(false, result.reason)
+            is MediaOperationResult.Failed -> MovePhotoResult(false, move.reason)
         }
     }
 
@@ -1149,206 +1248,199 @@ class AppRepositoryImpl @Inject constructor(
         task: SimilarAnalysisTaskEntity,
         onProgress: (processed: Int, total: Int, stage: String) -> Unit,
     ): SimilarAnalysisRunResult = withContext(Dispatchers.IO) {
-        val currentAtStart = similarDao.analysisTask()
-        if (currentAtStart?.runToken != task.runToken) {
-            return@withContext SimilarAnalysisRunResult(
-                status = currentAtStart?.status ?: SimilarAnalysisTaskStatus.CANCELLED,
-                resultCount = currentAtStart?.lastResultCount ?: 0,
-            )
-        }
-        if (currentAtStart.status == SimilarAnalysisTaskStatus.CANCELLED || currentAtStart.cancelRequested || currentAtStart.status == SimilarAnalysisTaskStatus.CANCEL_REQUESTED) {
-            val cancelled = currentAtStart.copy(
-                status = SimilarAnalysisTaskStatus.CANCELLED,
-                cancelRequested = false,
-                stage = "检测已取消",
-                updatedAt = System.currentTimeMillis(),
-            )
-            similarDao.upsertAnalysisTask(cancelled)
-            return@withContext SimilarAnalysisRunResult(cancelled.status, cancelled.lastResultCount)
-        }
-        if (currentAtStart.status == SimilarAnalysisTaskStatus.COMPLETED && !currentAtStart.cancelRequested) {
-            return@withContext SimilarAnalysisRunResult(currentAtStart.status, currentAtStart.lastResultCount)
-        }
-
         try {
-            similarDao.deleteStaleFingerprints()
-            if (similarMediaVersion() != task.mediaVersion) {
-                prepareSimilarAnalysis(task.accessKey, task.requestedLimit, forceRestart = false)
-                throw SimilarAnalysisInputChangedException()
+            var restartNeeded = false
+            val running = db.withTransaction {
+                val active = runningSimilarTask(task.runToken, canStart = true) ?: return@withTransaction null
+                if (!validateSimilarInputsInTransaction(active)) {
+                    restartNeeded = true
+                    return@withTransaction null
+                }
+                similarDao.deleteStaleFingerprints()
+                val total = photoDao.countSimilarAnalysisCandidates().coerceAtMost(active.requestedLimit)
+                val cursor = active.cursor.coerceIn(0, total)
+                active.copy(
+                    status = SimilarAnalysisTaskStatus.RUNNING,
+                    totalPhotos = total,
+                    cursor = cursor,
+                    lastError = null,
+                    stage = if (cursor > 0) "继续计算缩略指纹" else "读取照片索引",
+                    updatedAt = System.currentTimeMillis(),
+                ).also { similarDao.upsertAnalysisTask(it) }
             }
+            if (restartNeeded) throw SimilarAnalysisInputChangedException()
+            if (running == null) return@withContext currentSimilarRunResult()
 
-            val total = photoDao.countSimilarAnalysisCandidates().coerceAtMost(task.requestedLimit)
-            var cursor = task.cursor.coerceIn(0, total)
-            val running = currentAtStart.copy(
-                status = SimilarAnalysisTaskStatus.RUNNING,
-                totalPhotos = total,
-                cursor = cursor,
-                cancelRequested = false,
-                lastError = null,
-                stage = if (cursor > 0) "继续计算缩略指纹" else "读取照片索引",
-                updatedAt = System.currentTimeMillis(),
-            )
-            similarDao.upsertAnalysisTask(running)
+            val total = running.totalPhotos
+            var cursor = running.cursor
             onProgress(cursor, total, running.stage)
 
-            suspend fun cancelledOrStale(): SimilarAnalysisRunResult? {
-                currentCoroutineContext().ensureActive()
-                val current = similarDao.analysisTask()
-                if (current?.runToken != task.runToken) {
-                    return SimilarAnalysisRunResult(
-                        status = current?.status ?: SimilarAnalysisTaskStatus.CANCELLED,
-                        resultCount = current?.lastResultCount ?: 0,
+            var result = SimilarPhotoAnalyzer.Result(emptyList(), emptyList(), emptyList())
+            if (total >= 2) {
+                val cachedIds = similarDao.fingerprintedIds().toMutableSet()
+                while (cursor < total) {
+                    currentCoroutineContext().ensureActive()
+                    val page = photoDao.similarAnalysisCandidates(
+                        limit = minOf(SimilarAnalysisContract.PAGE_SIZE, total - cursor),
+                        offset = cursor,
                     )
+                    if (page.isEmpty()) break
+                    val fingerprints = page.mapNotNull { photo ->
+                        if (photo.id in cachedIds) null else similarPhotoAnalyzer.fingerprintOrNull(photo)
+                    }
+                    cursor += page.size
+                    val progress = db.withTransaction {
+                        val active = runningSimilarTask(task.runToken) ?: return@withTransaction null
+                        if (cursor % (SimilarAnalysisContract.PAGE_SIZE * 8) == 0 || cursor >= total) {
+                            if (!validateSimilarInputsInTransaction(active)) {
+                                restartNeeded = true
+                                return@withTransaction null
+                            }
+                        }
+                        if (fingerprints.isNotEmpty()) similarDao.upsertFingerprints(fingerprints)
+                        active.copy(
+                            cursor = cursor,
+                            stage = "正在计算缩略指纹",
+                            updatedAt = System.currentTimeMillis(),
+                        ).also { similarDao.upsertAnalysisTask(it) }
+                    }
+                    if (restartNeeded) throw SimilarAnalysisInputChangedException()
+                    if (progress == null) return@withContext currentSimilarRunResult()
+                    cachedIds.addAll(fingerprints.map { it.photoId })
+                    onProgress(cursor, total, progress.stage)
+                    yield()
                 }
-                if (current.status == SimilarAnalysisTaskStatus.CANCELLED || current.cancelRequested || current.status == SimilarAnalysisTaskStatus.CANCEL_REQUESTED) {
-                    val cancelled = current.copy(
-                        status = SimilarAnalysisTaskStatus.CANCELLED,
-                        cancelRequested = false,
-                        stage = "检测已取消",
+
+                val clustering = db.withTransaction {
+                    val active = runningSimilarTask(task.runToken) ?: return@withTransaction null
+                    if (!validateSimilarInputsInTransaction(active)) {
+                        restartNeeded = true
+                        return@withTransaction null
+                    }
+                    active.copy(
+                        cursor = total,
+                        stage = "正在聚类相似照片",
                         updatedAt = System.currentTimeMillis(),
-                    )
-                    similarDao.upsertAnalysisTask(cancelled)
-                    return SimilarAnalysisRunResult(cancelled.status, cancelled.lastResultCount)
+                    ).also { similarDao.upsertAnalysisTask(it) }
                 }
-                return null
+                if (restartNeeded) throw SimilarAnalysisInputChangedException()
+                if (clustering == null) return@withContext currentSimilarRunResult()
+                onProgress(total, total, clustering.stage)
+                val photos = photoDao.similarAnalysisCandidates(limit = total, offset = 0)
+                val fingerprints = photos.map { it.id }.chunked(SimilarAnalysisContract.SQLITE_ID_QUERY_CHUNK)
+                    .flatMap { similarDao.fingerprintsByPhotoIds(it) }
+                    .filter { it.colorHistogram.contains("rgb=") }
+                result = similarPhotoAnalyzer.buildGroups(photos, fingerprints)
             }
 
-            if (total < 2) {
-                cancelledOrStale()?.let { return@withContext it }
-                similarDao.clearGroupPhotos()
-                similarDao.clearGroups()
-                val completed = running.copy(
-                    status = SimilarAnalysisTaskStatus.COMPLETED,
-                    cursor = total,
-                    totalPhotos = total,
-                    stage = "检测完成，未发现明显相似照片",
-                    lastResultCount = 0,
-                    updatedAt = System.currentTimeMillis(),
-                )
-                similarDao.upsertAnalysisTask(completed)
-                onProgress(total, total, completed.stage)
-                return@withContext SimilarAnalysisRunResult(completed.status, 0)
-            }
-
-            val cachedIds = similarDao.fingerprintedIds().toMutableSet()
-            val pendingFingerprints = mutableListOf<com.futureape.kanleme.data.local.PhotoFingerprintEntity>()
-            val fingerprintNow = System.currentTimeMillis()
-            while (cursor < total) {
-                cancelledOrStale()?.let { return@withContext it }
-                val page = photoDao.similarAnalysisCandidates(
-                    limit = SimilarAnalysisContract.PAGE_SIZE,
-                    offset = cursor,
-                )
-                if (page.isEmpty()) break
-                page.forEach { photo ->
-                    if (photo.id !in cachedIds) {
-                        similarPhotoAnalyzer.fingerprintOrNull(photo, fingerprintNow)?.let { fingerprint ->
-                            pendingFingerprints += fingerprint
-                            cachedIds += photo.id
+            currentCoroutineContext().ensureActive()
+            val published = db.withTransaction {
+                val active = runningSimilarTask(task.runToken) ?: return@withTransaction null
+                if (!validateSimilarInputsInTransaction(active)) {
+                    restartNeeded = true
+                    return@withTransaction null
+                }
+                val previousKeepers = similarDao.groupsWithManualKeepers()
+                val retainedKeepers = mutableMapOf<String, Long>()
+                if (previousKeepers.isNotEmpty()) {
+                    val newGroupByPhoto = result.members.associate { it.photoId to it.groupId }
+                    for (previous in previousKeepers) {
+                        val groupId = newGroupByPhoto[previous.bestPhotoId] ?: continue
+                        if (previous.id == groupId || groupId !in retainedKeepers) {
+                            retainedKeepers[groupId] = previous.bestPhotoId
                         }
                     }
                 }
-                if (pendingFingerprints.isNotEmpty()) {
-                    similarDao.upsertFingerprints(pendingFingerprints.toList())
-                    pendingFingerprints.clear()
-                }
-                cursor = (cursor + page.size).coerceAtMost(total)
-                val updated = similarDao.analysisTask()?.takeIf { it.runToken == task.runToken }
-                    ?: return@withContext SimilarAnalysisRunResult(SimilarAnalysisTaskStatus.CANCELLED, 0)
-                val progressTask = updated.copy(
-                    status = SimilarAnalysisTaskStatus.RUNNING,
-                    cursor = cursor,
+                similarDao.clearGroupPhotos()
+                similarDao.clearGroups()
+                result.groups.map { group ->
+                    retainedKeepers[group.id]?.let { group.copy(bestPhotoId = it) } ?: group
+                }.chunked(80).forEach { similarDao.upsertGroups(it) }
+                result.members.map { member ->
+                    // Keep an explicit choice identifiable even if the new automatic ranking agrees with it.
+                    if (member.isBest && retainedKeepers[member.groupId] == member.photoId) member.copy(isBest = false)
+                    else member
+                }.chunked(240).forEach { similarDao.upsertGroupPhotos(it) }
+                active.copy(
+                    status = SimilarAnalysisTaskStatus.COMPLETED,
+                    cursor = total,
                     totalPhotos = total,
-                    stage = "正在计算缩略指纹",
+                    stage = if (result.groups.isEmpty()) "检测完成，未发现明显相似照片" else "检测完成，已生成候选分组",
+                    cancelRequested = false,
+                    lastResultCount = result.groups.size,
+                    lastError = null,
                     updatedAt = System.currentTimeMillis(),
-                )
-                similarDao.upsertAnalysisTask(progressTask)
-                onProgress(cursor, total, progressTask.stage)
-                if (cursor % (SimilarAnalysisContract.PAGE_SIZE * 8) == 0 || cursor >= total) {
-                    if (similarMediaVersion() != task.mediaVersion) {
-                        prepareSimilarAnalysis(task.accessKey, task.requestedLimit, forceRestart = false)
-                        throw SimilarAnalysisInputChangedException()
-                    }
-                }
-                yield()
+                ).also { similarDao.upsertAnalysisTask(it) }
             }
-
-            cancelledOrStale()?.let { return@withContext it }
-            if (similarMediaVersion() != task.mediaVersion) {
-                prepareSimilarAnalysis(task.accessKey, task.requestedLimit, forceRestart = false)
-                throw SimilarAnalysisInputChangedException()
-            }
-            val photos = photoDao.similarAnalysisCandidates(limit = total, offset = 0)
-            val fingerprints = mutableListOf<com.futureape.kanleme.data.local.PhotoFingerprintEntity>()
-            photos.map { it.id }
-                .chunked(SimilarAnalysisContract.SQLITE_ID_QUERY_CHUNK)
-                .forEach { ids ->
-                    fingerprints += similarDao.fingerprintsByPhotoIds(ids)
-                }
-            val validFingerprints = fingerprints.filter { it.colorHistogram.contains("rgb=") }
-            val clustering = similarDao.analysisTask()?.takeIf { it.runToken == task.runToken }
-                ?: return@withContext SimilarAnalysisRunResult(SimilarAnalysisTaskStatus.CANCELLED, 0)
-            val clusteringTask = clustering.copy(
-                status = SimilarAnalysisTaskStatus.RUNNING,
-                cursor = total,
-                totalPhotos = total,
-                stage = "正在聚类相似照片",
-                updatedAt = System.currentTimeMillis(),
-            )
-            similarDao.upsertAnalysisTask(clusteringTask)
-            onProgress(total, total, clusteringTask.stage)
-            val result = similarPhotoAnalyzer.buildGroups(photos = photos, fingerprints = validFingerprints, now = System.currentTimeMillis())
-            currentCoroutineContext().ensureActive()
-            cancelledOrStale()?.let { return@withContext it }
-            similarDao.clearGroupPhotos()
-            similarDao.clearGroups()
-            result.groups.chunked(80).forEach { similarDao.upsertGroups(it) }
-            result.members.chunked(240).forEach { similarDao.upsertGroupPhotos(it) }
-            val completed = similarDao.analysisTask()?.takeIf { it.runToken == task.runToken }
-                ?: return@withContext SimilarAnalysisRunResult(SimilarAnalysisTaskStatus.CANCELLED, 0)
-            val finalTask = completed.copy(
-                status = SimilarAnalysisTaskStatus.COMPLETED,
-                cursor = total,
-                totalPhotos = total,
-                stage = if (result.groups.isEmpty()) "检测完成，未发现明显相似照片" else "检测完成，已生成候选分组",
-                cancelRequested = false,
-                lastResultCount = result.groups.size,
-                lastError = null,
-                updatedAt = System.currentTimeMillis(),
-            )
-            similarDao.upsertAnalysisTask(finalTask)
-            onProgress(total, total, finalTask.stage)
-            SimilarAnalysisRunResult(finalTask.status, finalTask.lastResultCount)
+            if (restartNeeded) throw SimilarAnalysisInputChangedException()
+            if (published == null) return@withContext currentSimilarRunResult()
+            onProgress(total, total, published.stage)
+            SimilarAnalysisRunResult(published.status, published.lastResultCount)
         } catch (changed: SimilarAnalysisInputChangedException) {
             throw changed
         } catch (cancelled: CancellationException) {
-            val current = similarDao.analysisTask()
-            if (current?.runToken == task.runToken && SimilarAnalysisTaskStatus.isRunning(current.status)) {
-                similarDao.upsertAnalysisTask(
-                    current.copy(
-                        status = if (current.cancelRequested) SimilarAnalysisTaskStatus.CANCELLED else SimilarAnalysisTaskStatus.PAUSED,
-                        cancelRequested = false,
-                        stage = if (current.cancelRequested) "检测已取消" else "检测已暂停，可继续检测",
-                        updatedAt = System.currentTimeMillis(),
-                    )
-                )
+            withContext(NonCancellable) {
+                updateSimilarTask { current ->
+                    when {
+                        current.runToken != task.runToken || !SimilarAnalysisTaskStatus.isRunning(current.status) -> null
+                        current.cancelRequested -> cancelledSimilarTask(current)
+                        else -> current.copy(
+                            status = SimilarAnalysisTaskStatus.PAUSED, stage = "检测已暂停，可继续检测",
+                            updatedAt = System.currentTimeMillis(),
+                        )
+                    }
+                }
             }
             throw cancelled
-        } catch (throwable: Throwable) {
-            val current = similarDao.analysisTask()
-            if (current?.runToken == task.runToken) {
-                similarDao.upsertAnalysisTask(
-                    current.copy(
+        } catch (error: Exception) {
+            updateSimilarTask { current ->
+                when {
+                    current.runToken != task.runToken || !SimilarAnalysisTaskStatus.isRunning(current.status) -> null
+                    current.cancelRequested -> cancelledSimilarTask(current)
+                    else -> current.copy(
                         status = SimilarAnalysisTaskStatus.FAILED,
-                        cancelRequested = false,
                         stage = "相似照片检测失败，可继续检测重试",
-                        lastError = throwable.message,
+                        lastError = error.message,
                         updatedAt = System.currentTimeMillis(),
                     )
-                )
+                }
             }
-            throw throwable
+            throw error
         }
+    }
+
+    private suspend fun runningSimilarTask(runToken: String, canStart: Boolean = false): SimilarAnalysisTaskEntity? {
+        val current = similarDao.analysisTask()?.takeIf { it.runToken == runToken } ?: return null
+        if (current.cancelRequested || current.status == SimilarAnalysisTaskStatus.CANCEL_REQUESTED) {
+            similarDao.upsertAnalysisTask(cancelledSimilarTask(current))
+            return null
+        }
+        return current.takeIf {
+            it.status == SimilarAnalysisTaskStatus.RUNNING ||
+                canStart && it.status in setOf(SimilarAnalysisTaskStatus.QUEUED, SimilarAnalysisTaskStatus.FAILED, SimilarAnalysisTaskStatus.PAUSED)
+        }
+    }
+
+    private suspend fun validateSimilarInputsInTransaction(task: SimilarAnalysisTaskEntity): Boolean {
+        if (scanner.currentAccess().key != task.accessKey) {
+            similarDao.upsertAnalysisTask(task.copy(
+                status = SimilarAnalysisTaskStatus.PAUSED, stage = "等待照片访问权限",
+                updatedAt = System.currentTimeMillis(),
+            ))
+            return false
+        }
+        val mediaVersion = similarMediaVersion()
+        if (mediaVersion == task.mediaVersion) return true
+        prepareSimilarAnalysisInTransaction(task.accessKey, task.requestedLimit, false, mediaVersion)
+        return false
+    }
+
+    private suspend fun currentSimilarRunResult(): SimilarAnalysisRunResult {
+        val current = similarDao.analysisTask()
+        return SimilarAnalysisRunResult(
+            current?.status ?: SimilarAnalysisTaskStatus.CANCELLED,
+            current?.lastResultCount ?: 0,
+        )
     }
 
     private suspend fun similarMediaVersion(): String {
@@ -1376,180 +1468,187 @@ class AppRepositoryImpl @Inject constructor(
         SimilarGroupDetail(group, similarDao.groupPhotoEntities(groupId))
     }
 
-    override suspend fun restoreTrashItem(trashId: Long) = withContext(Dispatchers.IO) {
-        val item = trashDao.byId(trashId) ?: return@withContext
-        if (isTrashItemInSystemTrash(item)) {
-            throw IllegalStateException("系统媒体恢复需要先完成用户确认")
+    override suspend fun setSimilarGroupKeeper(groupId: String, photoId: Long): Boolean =
+        similarDao.setKeeper(groupId, photoId, System.currentTimeMillis()) > 0
+
+    override suspend fun trashSimilarGroupPhotos(
+        groupId: String,
+        keeperId: Long,
+        photoIds: Set<Long>,
+    ): Set<Long>? = withContext(Dispatchers.IO) {
+        if (photoIds.isEmpty() || keeperId in photoIds) return@withContext null
+        db.withTransaction {
+            val photos = similarDao.groupPhotoEntities(groupId)
+            val selected = photos.filter { it.id in photoIds }
+            if (photos.firstOrNull()?.id != keeperId || selected.size != photoIds.size) return@withTransaction null
+            selected.forEach { photo ->
+                check(handlePhotoAction(photo, SwipeAction.Delete, appTrashOnly = true) > 0L)
+            }
+            photoIds
         }
-        restoreTrashItemLocally(item)
     }
 
-    override suspend fun restoreTrashItemsAfterSystemAuthorization(trashIds: Collection<Long>) =
+    override suspend fun restoreTrashItem(trashId: Long) = withContext(Dispatchers.IO) {
+        val item = trashDao.byId(trashId) ?: return@withContext
+        val live = inspectMedia(trashIdentity(item), item.displayName, item.size)
+            ?: error("回收站中的文件已移除或当前权限无法访问")
+        check(!live.trashed) { "系统媒体恢复需要先完成用户确认" }
+        check(restoreTrashItemLocally(item) || trashDao.byId(trashId) == null) {
+            "媒体状态已改变，请刷新后重试"
+        }
+    }
+
+    override suspend fun restoreTrashItemsAfterSystemAuthorization(trashIds: Collection<Long>): Set<Long> =
         withContext(Dispatchers.IO) {
-            trashIds.distinct().mapNotNull { trashDao.byId(it) }.forEach { restoreTrashItemLocally(it) }
+            val epochs = scanner.currentIdentityEpochs()
+            val items = trashForMediaOperation(trashIds)
+            val verified = items.filter { item ->
+                currentCoroutineContext().ensureActive()
+                runCatching {
+                    inspectMedia(trashIdentity(item), item.displayName, item.size, epochs)?.trashed == false
+                }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
+            }
+            db.withTransaction {
+                verified.mapNotNull { item ->
+                    item.id.takeIf { restoreTrashItemLocally(item) }
+                }.toSet()
+            }
         }
 
     override suspend fun restoreAllTrash() = withContext(Dispatchers.IO) {
         observeTrash().first().forEach { restoreTrashItem(it.id) }
     }
 
-    override suspend fun finalizePermanentDelete(trashIds: Collection<Long>): PermanentDeleteFinalization =
+    override suspend fun finalizePermanentDelete(
+        trashIds: Collection<Long>,
+        approvedUris: Collection<String>,
+    ): PermanentDeleteFinalization = withContext(Dispatchers.IO) {
+        val epochs = scanner.currentIdentityEpochs()
+        val approved = approvedUris.mapNotNull(MediaAddress::parse)
+        val (absent, unconfirmed) = trashForMediaOperation(trashIds).partition { item ->
+            runCatching {
+                val identity = trashIdentity(item)
+                val address = requireNotNull(MediaAddress.parse(identity.uri))
+                // Consent is bound to the verified URI list. On recovery without a result,
+                // an empty cursor is evidence only with full read permission for that volume.
+                val hadSystemApproval = approved.any(address::isAliasOf) &&
+                    (address.volume in epochs || address.volume == "external" && epochs.size == 1)
+                scanner.readLiveMedia(identity.uri, epochs) == null &&
+                    (hadSystemApproval || canVerifyAbsence(identity, epochs))
+            }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
+        }
+        db.withTransaction { absent.forEach { markTrashItemDeletedLocally(it) } }
+        val result = if (unconfirmed.isEmpty()) MediaAuthorizationResult.Completed else MediaAuthorizationResult.PartialFailure(
+            operationId = UUID.randomUUID().toString(),
+            succeededUris = absent.map { Uri.parse(it.uri) },
+            failedUris = unconfirmed.map { Uri.parse(it.uri) },
+        )
+        PermanentDeleteFinalization(absent.map { it.id }, unconfirmed.map { it.id }, result)
+    }
+
+    override suspend fun prepareUndoOperation(operationId: Long?, mediaType: String?): CleanupUndoPlan =
         withContext(Dispatchers.IO) {
-            val items = trashIds.distinct().mapNotNull { trashDao.byId(it) }
-            if (items.isEmpty()) {
-                return@withContext PermanentDeleteFinalization(
-                    deletedTrashIds = emptyList(),
-                    failedTrashIds = emptyList(),
-                    result = MediaAuthorizationResult.Completed,
-                )
-            }
-            when (val verification = mediaStoreActions.verifyMediaDeleted(items.map { it.uri })) {
-                MediaAuthorizationResult.Completed -> {
-                    items.forEach { markTrashItemDeletedLocally(it) }
-                    PermanentDeleteFinalization(
-                        deletedTrashIds = items.map { it.id },
-                        failedTrashIds = emptyList(),
-                        result = verification,
-                    )
-                }
-                is MediaAuthorizationResult.PartialFailure -> {
-                    val deletedUris = verification.succeededUris.map { it.toString() }.toSet()
-                    val deletedItems = items.filter { it.uri in deletedUris }
-                    val deletedIds = deletedItems.map { it.id }.toSet()
-                    deletedItems.forEach { markTrashItemDeletedLocally(it) }
-                    PermanentDeleteFinalization(
-                        deletedTrashIds = deletedItems.map { it.id },
-                        failedTrashIds = items.filterNot { it.id in deletedIds }.map { it.id },
-                        result = verification,
-                    )
-                }
-                is MediaAuthorizationResult.Failed -> PermanentDeleteFinalization(
-                    deletedTrashIds = emptyList(),
-                    failedTrashIds = items.map { it.id },
-                    result = verification,
-                )
-                is MediaAuthorizationResult.NeedsUserConsent,
-                is MediaAuthorizationResult.Cancelled,
-                -> PermanentDeleteFinalization(
-                    deletedTrashIds = emptyList(),
-                    failedTrashIds = items.map { it.id },
-                    result = verification,
-                )
-            }
+            val operation = if (operationId == null) operationDao.lastUndoable(mediaType)
+                else operationDao.undoableById(operationId)
+            if (operation == null) return@withContext CleanupUndoPlan(null, MediaAuthorizationResult.Completed)
+            val authorization = if (operation.newDeletionStatus == DeletionStatus.TRASHED) {
+                val live = inspectUndoTarget(operation)
+                if (live.trashed) {
+                    mediaStoreActions.createTrashAuthorizationRequest(listOf(live.identity.uri), isTrashed = false)
+                } else MediaAuthorizationResult.Completed
+            } else MediaAuthorizationResult.Completed
+            CleanupUndoPlan(operation.id, authorization)
         }
 
-    override suspend fun createUndoAuthorizationRequest(mediaType: String?): MediaAuthorizationResult =
-        withContext(Dispatchers.IO) {
-            val operation = operationDao.lastUndoable(mediaType) ?: return@withContext MediaAuthorizationResult.Completed
-            val currentPhoto = if (operation.mediaType == "photo") photoDao.byId(operation.mediaId) else null
-            val currentVideo = if (operation.mediaType == "video") videoDao.byId(operation.mediaId) else null
-            val currentDeletionStatus = currentPhoto?.deletionStatus ?: currentVideo?.deletionStatus
-            val currentUri = currentPhoto?.uri ?: currentVideo?.uri
-            if (
-                operation.action != SwipeAction.Delete.name ||
-                currentDeletionStatus != DeletionStatus.TRASHED ||
-                currentUri.isNullOrBlank()
-            ) {
-                MediaAuthorizationResult.Completed
-            } else {
-                createMediaAuthorizationRequest(
-                    kind = MediaOperationKind.RESTORE,
-                    mediaUris = listOf(currentUri),
-                )
-            }
+    private suspend fun inspectUndoTarget(operation: OperationHistoryEntity): LiveMediaState {
+        val item = if (operation.mediaType == "photo") {
+            val photo = requireNotNull(photoForMediaOperation(operation.mediaId))
+            inspectMedia(photo.mediaIdentity, photo.displayName, photo.size)
+        } else {
+            val video = requireNotNull(videoForMediaOperation(operation.mediaId))
+            inspectMedia(video.mediaIdentity, video.displayName, video.size)
         }
-
-    override suspend fun undoLastActionAfterSystemAuthorization(mediaType: String?): Boolean =
-        withContext(Dispatchers.IO) {
-            val operation = operationDao.lastUndoable(mediaType) ?: return@withContext false
-            undoOperation(operation, restoreSystemTrash = false)
-            true
-        }
+        return checkNotNull(item) { "回收站中的文件已移除或当前权限无法访问" }
+    }
 
     override suspend fun undoOperationAfterSystemAuthorization(operationId: Long): Boolean =
         withContext(Dispatchers.IO) {
             val operation = operationDao.undoableById(operationId) ?: return@withContext false
-            undoOperation(operation, restoreSystemTrash = false)
-            true
-        }
-
-    private suspend fun isTrashItemInSystemTrash(item: TrashItemEntity): Boolean =
-        if (item.mediaType == "photo") {
-            photoDao.byId(item.mediaId)?.deletionStatus == DeletionStatus.TRASHED
-        } else {
-            videoDao.byId(item.mediaId)?.deletionStatus == DeletionStatus.TRASHED
-        }
-
-    private suspend fun restoreTrashItemLocally(item: TrashItemEntity) {
-        val deleteOperation = operationDao.lastByMediaAndAction(item.mediaId, item.mediaType, SwipeAction.Delete.name)
-        if (deleteOperation != null) {
-            undoOperation(deleteOperation, restoreSystemTrash = false, undoDelta = 0)
-            return
-        }
-        db.withTransaction {
-            if (item.mediaType == "photo") {
-                photoDao.restoreStatus(item.mediaId, ProcessingStatus.UNPROCESSED, DeletionStatus.NONE)
-            } else {
-                videoDao.restoreStatus(item.mediaId, ProcessingStatus.UNPROCESSED, DeletionStatus.NONE)
+            if (operation.newDeletionStatus == DeletionStatus.TRASHED && inspectUndoTarget(operation).trashed) {
+                return@withContext false
             }
-            trashDao.deleteById(item.id)
+            db.withTransaction { undoOperationInTransaction(operationId, systemRestoreConfirmed = true) }
+        }
+
+    private suspend fun restoreTrashItemLocally(item: TrashItemEntity): Boolean =
+        db.withTransaction {
+            val latest = trashDao.byId(item.id) ?: return@withTransaction false
+            val deleteOperation = operationDao.lastByMediaAndAction(latest.mediaId, latest.mediaType, SwipeAction.Delete.name)
+            if (deleteOperation != null) {
+                return@withTransaction undoOperationInTransaction(deleteOperation.id, systemRestoreConfirmed = true, undoDelta = 0)
+            }
+            val restored = if (latest.mediaType == "photo") {
+                photoDao.byId(latest.mediaId)?.takeIf { it.mediaStoreId > 0L &&
+                    it.deletionStatus in setOf(DeletionStatus.PENDING, DeletionStatus.TRASHED) }?.also {
+                    photoDao.restoreStatus(latest.mediaId, ProcessingStatus.UNPROCESSED, DeletionStatus.NONE)
+                } != null
+            } else {
+                videoDao.byId(latest.mediaId)?.takeIf { it.mediaStoreId > 0L &&
+                    it.deletionStatus in setOf(DeletionStatus.PENDING, DeletionStatus.TRASHED) }?.also {
+                    videoDao.restoreStatus(latest.mediaId, ProcessingStatus.UNPROCESSED, DeletionStatus.NONE)
+                } != null
+            }
+            if (!restored) return@withTransaction false
+            trashDao.deleteById(latest.id)
             adjustStatsInTransaction(
-                photoDelta = 0,
-                videoDelta = 0,
-                favoriteDelta = 0,
-                deletedSize = 0L,
-                undoDelta = 0,
+                photoDelta = 0, videoDelta = 0, favoriteDelta = 0, deletedSize = 0L, undoDelta = 0,
                 event = cleanupEvent(
                     eventType = CleanupEventType.RESTORED,
                     operationId = null,
-                    mediaType = item.mediaType,
-                    metrics = CleanupEventMetrics(mediaSizeBytes = item.size.coerceAtLeast(0L)),
+                    mediaType = latest.mediaType,
+                    metrics = CleanupEventMetrics(mediaSizeBytes = latest.size.coerceAtLeast(0L)),
                     sourceType = CleanupEventSourceType.UNDO,
-                    sourceRef = "trash:" + item.id + ":restore",
-                    folderPath = item.folderPath,
+                    sourceRef = "trash:" + latest.id + ":restore",
+                    folderPath = latest.folderPath,
                 ),
             )
+            true
         }
-    }
 
-    private suspend fun markTrashItemDeletedLocally(item: TrashItemEntity) {
+    private suspend fun markTrashItemDeletedLocally(item: TrashItemEntity): Boolean =
         db.withTransaction {
-            if (item.mediaType == "photo") {
-                photoDao.updateDeletionStatus(listOf(item.mediaId), DeletionStatus.DELETED)
+            val latest = trashDao.byId(item.id) ?: return@withTransaction false
+            if (latest.mediaType == "photo") {
+                photoDao.updateDeletionStatus(listOf(latest.mediaId), DeletionStatus.DELETED)
             } else {
-                videoDao.updateDeletionStatus(listOf(item.mediaId), DeletionStatus.DELETED)
+                videoDao.updateDeletionStatus(listOf(latest.mediaId), DeletionStatus.DELETED)
             }
-            trashDao.deleteById(item.id)
-            val operationId = operationDao.lastByMediaAndAction(item.mediaId, item.mediaType, SwipeAction.Delete.name)?.id
+            trashDao.deleteById(latest.id)
+            val operationId = operationDao.lastByMediaAndAction(latest.mediaId, latest.mediaType, SwipeAction.Delete.name)?.id
             adjustStatsInTransaction(
-                photoDelta = 0,
-                videoDelta = 0,
-                favoriteDelta = 0,
-                deletedSize = 0L,
-                undoDelta = 0,
+                photoDelta = 0, videoDelta = 0, favoriteDelta = 0, deletedSize = 0L, undoDelta = 0,
                 event = cleanupEvent(
                     eventType = CleanupEventType.PERMANENTLY_DELETED,
                     operationId = operationId,
-                    mediaType = item.mediaType,
-                    metrics = CleanupEventMetrics(mediaSizeBytes = item.size.coerceAtLeast(0L)),
+                    mediaType = latest.mediaType,
+                    metrics = CleanupEventMetrics(mediaSizeBytes = latest.size.coerceAtLeast(0L)),
                     sourceType = CleanupEventSourceType.TRASH,
-                    sourceRef = operationId?.let(::operationSourceRef)?.plus(":permanent"),
-                    folderPath = item.folderPath,
+                    sourceRef = operationId?.let(::operationSourceRef)?.plus(":permanent") ?: ("trash:" + latest.id + ":permanent"),
+                    folderPath = latest.folderPath,
                 ),
             )
+            true
+        }
+
+    override suspend fun undoLastAction(mediaType: String?): Boolean = withContext(Dispatchers.IO) {
+        db.withTransaction {
+            val operation = operationDao.lastUndoable(mediaType) ?: return@withTransaction false
+            undoOperationInTransaction(operation.id)
         }
     }
 
-    override suspend fun undoLastAction(mediaType: String?): Boolean = withContext(Dispatchers.IO) {
-        val op = operationDao.lastUndoable(mediaType) ?: return@withContext false
-        undoOperation(op)
-        true
-    }
-
     override suspend fun undoOperation(operationId: Long): Boolean = withContext(Dispatchers.IO) {
-        val op = operationDao.undoableById(operationId) ?: return@withContext false
-        undoOperation(op)
-        true
+        db.withTransaction { undoOperationInTransaction(operationId) }
     }
 
     override suspend fun buildAnnualReport(year: Int): AnnualReport = withContext(Dispatchers.IO) {
@@ -1651,59 +1750,51 @@ class AppRepositoryImpl @Inject constructor(
         }
     }
 
-    private suspend fun undoOperation(
-        op: OperationHistoryEntity,
-        restoreSystemTrash: Boolean = true,
+    private suspend fun undoOperationInTransaction(
+        operationId: Long,
+        systemRestoreConfirmed: Boolean = false,
         undoDelta: Int = 1,
-    ) {
-        val currentPhoto = if (op.mediaType == "photo") photoDao.byId(op.mediaId) else null
-        val currentVideo = if (op.mediaType == "video") videoDao.byId(op.mediaId) else null
-        val currentDeletionStatus = currentPhoto?.deletionStatus ?: currentVideo?.deletionStatus
-        val currentUri = currentPhoto?.uri ?: currentVideo?.uri
-        if (
-            restoreSystemTrash &&
-            op.action == SwipeAction.Delete.name &&
-            currentDeletionStatus == DeletionStatus.TRASHED &&
-            currentUri != null
-        ) {
+    ): Boolean {
+        val op = operationDao.undoableById(operationId) ?: return false
+        if (op.newDeletionStatus == DeletionStatus.TRASHED && !systemRestoreConfirmed) {
             throw IllegalStateException("系统媒体恢复需要先完成用户确认")
         }
-
-        val adjustment = statsAdjustmentForUndo(op, currentPhoto?.size ?: currentVideo?.size ?: 0L)
+        if (operationDao.markUndone(op.id) != 1) return false
+        val mediaSize = if (op.mediaType == "photo") photoDao.byId(op.mediaId)?.size else videoDao.byId(op.mediaId)?.size
         val originalEvent = statsDao.eventBySourceRef(operationSourceRef(op.id))
-        val compensationEventType = if (op.action == SwipeAction.Delete.name) {
-            CleanupEventType.RESTORED
-        } else {
-            CleanupEventType.COMPENSATED
-        }
-        db.withTransaction {
-            if (op.mediaType == "photo") {
-                photoDao.restoreStatus(op.mediaId, op.previousProcessingStatus, op.previousDeletionStatus)
-            } else {
-                videoDao.restoreStatus(op.mediaId, op.previousProcessingStatus, op.previousDeletionStatus)
-            }
-            if (op.action == SwipeAction.Delete.name) trashDao.deleteByMedia(op.mediaId, op.mediaType)
-            operationDao.markUndone(op.id)
-            adjustStatsInTransaction(
-                photoDelta = adjustment.photoDelta,
-                videoDelta = adjustment.videoDelta,
-                favoriteDelta = adjustment.favoriteDelta,
-                deletedSize = adjustment.storageDelta,
-                undoDelta = undoDelta,
-                event = cleanupEvent(
-                    eventType = compensationEventType,
-                    operationId = op.id,
-                    mediaType = op.mediaType,
-                    metrics = adjustment.toCleanupEventMetrics(
-                        mediaSizeBytes = currentPhoto?.size ?: currentVideo?.size ?: 0L,
-                    ),
-                    sourceType = CleanupEventSourceType.UNDO,
-                    sourceRef = operationSourceRef(op.id) + ":restore",
-                    reversalOfEventId = originalEvent?.eventId,
-                    folderPath = originalEvent?.folderPath,
-                ),
+        val adjustment = originalEvent?.let {
+            StatsAdjustment(
+                photoDelta = -it.photoDelta,
+                videoDelta = -it.videoDelta,
+                favoriteDelta = -it.favoriteDelta,
+                storageDelta = -it.sizeDeltaBytes,
             )
+        } ?: statsAdjustmentForUndo(op, mediaSize ?: 0L)
+        if (op.mediaType == "photo") {
+            photoDao.restoreStatus(op.mediaId, op.previousProcessingStatus, op.previousDeletionStatus)
+        } else {
+            videoDao.restoreStatus(op.mediaId, op.previousProcessingStatus, op.previousDeletionStatus)
         }
+        val isDelete = op.action == SwipeAction.Delete.name
+        if (isDelete) trashDao.deleteByMedia(op.mediaId, op.mediaType)
+        adjustStatsInTransaction(
+            photoDelta = adjustment.photoDelta,
+            videoDelta = adjustment.videoDelta,
+            favoriteDelta = adjustment.favoriteDelta,
+            deletedSize = adjustment.storageDelta,
+            undoDelta = undoDelta,
+            event = cleanupEvent(
+                eventType = if (isDelete) CleanupEventType.RESTORED else CleanupEventType.COMPENSATED,
+                operationId = op.id,
+                mediaType = op.mediaType,
+                metrics = adjustment.toCleanupEventMetrics(mediaSizeBytes = originalEvent?.mediaSizeBytes ?: mediaSize ?: 0L),
+                sourceType = CleanupEventSourceType.UNDO,
+                sourceRef = operationSourceRef(op.id) + ":restore",
+                reversalOfEventId = originalEvent?.eventId,
+                folderPath = originalEvent?.folderPath,
+            ),
+        )
+        return true
     }
 
     private suspend fun recordOperation(
@@ -1934,16 +2025,6 @@ class AppRepositoryImpl @Inject constructor(
         }
     }
 
-    private fun dateModeMatches(timeMillis: Long, mode: String): Boolean {
-        if (!mode.startsWith("multiym:")) return true
-        val tokens = monthTokensForDateMode(mode).toSet()
-        if (tokens.isEmpty()) return true
-        if (timeMillis <= 0L) return false
-        val cal = Calendar.getInstance().apply { timeInMillis = timeMillis }
-        val token = cal.get(Calendar.YEAR).toString() + "-" + (cal.get(Calendar.MONTH) + 1).toString().padStart(2, '0')
-        return token in tokens
-    }
-
     private fun monthTokensForDateMode(mode: String): List<String> =
         if (mode.startsWith("multiym:")) {
             mode.removePrefix("multiym:")
@@ -1954,7 +2035,9 @@ class AppRepositoryImpl @Inject constructor(
             emptyList()
         }
 
-    private fun PhotoEntity.toTrashItem(): TrashItemEntity = TrashItemEntity(
+    private fun PhotoEntity.toTrashItem(systemTrash: Boolean, systemExpiresAt: Long?): TrashItemEntity = TrashItemEntity(
+        systemTrash = systemTrash,
+        systemExpiresAt = systemExpiresAt,
         mediaId = id,
         mediaType = "photo",
         mediaStoreId = mediaStoreId,
@@ -1971,7 +2054,9 @@ class AppRepositoryImpl @Inject constructor(
         autoDeleteAt = TrashRetentionPolicy.reviewDueAt(System.currentTimeMillis()),
     )
 
-    private fun VideoEntity.toTrashItem(): TrashItemEntity = TrashItemEntity(
+    private fun VideoEntity.toTrashItem(systemTrash: Boolean, systemExpiresAt: Long?): TrashItemEntity = TrashItemEntity(
+        systemTrash = systemTrash,
+        systemExpiresAt = systemExpiresAt,
         mediaId = id,
         mediaType = "video",
         mediaStoreId = mediaStoreId,

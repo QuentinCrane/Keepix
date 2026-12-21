@@ -133,7 +133,7 @@
     <string name="advanced_gesture_brightness">Brightness %1$d%%</string>
     <string name="advanced_gesture_volume">Volume %1$d%%</string>
     <string name="advanced_gesture_hint">Double-tap the sides to skip 10 sec; drag horizontally to seek; hold for temporary 2× speed; swipe up or down on the left for brightness and right for volume.</string>
-    <string name="advanced_gesture_hold_speed">Hold for temporary 2× speed; release to restore your selected speed</string>
+    <string name="advanced_gesture_hold_speed">Playing at 2×</string>
     <string name="advanced_gesture_seek_preview">Seek: %1$s / %2$s</string>
     <string name="advanced_gesture_seek_target">Seeked to %1$s</string>
     <string name="advanced_root_folder">Root directory</string>
@@ -177,4 +177,10 @@
     <string name="advanced_filter_count">Filters · %1$d</string>
     <string name="advanced_search_clear">Clear search</string>
     <string name="advanced_rotation_unavailable">Rotation is unavailable in this window. Try leaving split screen or rotating the device.</string>
+    <string name="advanced_filter_general">Common filters</string>
+    <string name="advanced_filter_specs">Media properties</string>
+    <string name="advanced_size_custom">Custom range</string>
+    <string name="advanced_size_up_to">Up to %1$s MiB</string>
+    <string name="advanced_size_at_least">At least %1$s MiB</string>
+    <string name="advanced_size_between">%1$s–%2$s MiB</string>
 </resources>

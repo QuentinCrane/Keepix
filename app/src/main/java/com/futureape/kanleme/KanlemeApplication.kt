@@ -62,7 +62,7 @@ class KanlemeApplication : Application(), SingletonImageLoader.Factory, Configur
                         .maxSizeBytes(IMAGE_DISK_CACHE_MAX_BYTES)
                         .build()
                 }
-                .eventListenerFactory(ImageLoadMetrics.eventListenerFactory)
+                .apply { if (BuildConfig.DEBUG) eventListenerFactory(ImageLoadMetrics.eventListenerFactory) }
                 .components {
                     add(LocalMediaThumbnailKeyer())
                     add(LocalMediaThumbnailFetcher.Factory())

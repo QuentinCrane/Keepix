@@ -8,6 +8,8 @@ import com.futureape.kanleme.data.local.TrashItemEntity
 import com.futureape.kanleme.data.local.UserStatsEntity
 import com.futureape.kanleme.data.local.VideoEntity
 import com.futureape.kanleme.data.media.MediaAuthorizationResult
+import com.futureape.kanleme.data.media.LiveMediaState
+import com.futureape.kanleme.data.media.MediaIdentity
 import com.futureape.kanleme.data.media.MediaOperationKind
 import kotlinx.coroutines.flow.Flow
 
@@ -128,6 +130,11 @@ data class PermanentDeleteFinalization(
     val result: MediaAuthorizationResult,
 )
 
+data class CleanupUndoPlan(
+    val operationId: Long?,
+    val authorization: MediaAuthorizationResult,
+)
+
 interface AppRepository {
     suspend fun advancedPhotoFolders(): List<com.futureape.kanleme.data.media.PhotoFolder>
     suspend fun prepareAdvancedPhotoAction(photo: com.futureape.kanleme.data.media.AdvancedPhoto, requireUnchanged: Boolean = true): PhotoEntity
@@ -144,15 +151,16 @@ interface AppRepository {
         onProgress: (Int) -> Unit,
     ): List<com.futureape.kanleme.data.media.AdvancedVideo>
 
-    fun observeDashboard(): Flow<DashboardStats>
+    fun observeDashboard(now: Long = System.currentTimeMillis()): Flow<DashboardStats>
     fun observePhotoTypeStats(): Flow<PhotoTypeStats>
     fun observeRecentPhotos(limit: Int = 50): Flow<List<PhotoEntity>>
+    fun observeViewablePhoto(id: Long): Flow<PhotoEntity?>
     fun observeTimelinePhotos(limit: Int = 5000): Flow<List<PhotoEntity>>
     fun observeTimelineVideos(limit: Int = 5000): Flow<List<VideoEntity>>
     fun observeCleanedPhotoHistory(limit: Int = 1200): Flow<List<PhotoEntity>>
-    fun observeTodayInHistory(limit: Int = 400): Flow<List<PhotoEntity>>
-    fun observeTodayInHistoryVideos(limit: Int = 400): Flow<List<VideoEntity>>
-    fun observeRecentlyAddedPhotos(days: Int = 7, limit: Int = 120): Flow<List<PhotoEntity>>
+    fun observeTodayInHistory(limit: Int = 400, now: Long = System.currentTimeMillis()): Flow<List<PhotoEntity>>
+    fun observeTodayInHistoryVideos(limit: Int = 400, now: Long = System.currentTimeMillis()): Flow<List<VideoEntity>>
+    fun observeRecentlyAddedPhotos(days: Int = 7, limit: Int = 120, now: Long = System.currentTimeMillis()): Flow<List<PhotoEntity>>
     fun observePhotoFolders(): Flow<List<String>>
     fun observeVideoFolders(): Flow<List<String>>
     fun observeRecentVideos(limit: Int = 30): Flow<List<VideoEntity>>
@@ -160,20 +168,30 @@ interface AppRepository {
     fun observeFavoriteVideos(limit: Int = 500): Flow<List<VideoEntity>>
     fun observeTrash(): Flow<List<TrashItemEntity>>
     fun observeSimilarGroups(): Flow<List<SimilarGroupEntity>>
+    fun observeSimilarGroupPhotos(groupId: String, limit: Int = -1): Flow<List<PhotoEntity>>
     fun observeSimilarAnalysisTask(): Flow<SimilarAnalysisTaskEntity?>
 
     suspend fun refreshMediaLibrary(options: MediaLibrarySyncOptions = MediaLibrarySyncOptions()): Pair<Int, Int>
-    suspend fun loadPhotoDeck(scope: CleaningScope): List<PhotoEntity>
+    suspend fun visibleQueueIds(photoIds: List<Long>, videoIds: List<Long>): Pair<Set<Long>, Set<Long>>
+    suspend fun readableMediaUris(uris: Collection<String>): Set<String>
+    /** Returns a prefix of the same deck when only a preview is needed. */
+    suspend fun loadPhotoDeck(scope: CleaningScope, resultLimit: Int = Int.MAX_VALUE): List<PhotoEntity>
     suspend fun loadVideoDeck(scope: CleaningScope): List<VideoEntity>
     suspend fun loadPhotoMemoryWindow(currentPhoto: PhotoEntity, dayCount: Int = 7, limit: Int = 420): List<PhotoEntity>
     suspend fun handlePhotoAction(photo: PhotoEntity, action: SwipeAction, systemTrashAuthorized: Boolean = false, appTrashOnly: Boolean = false): Long
     suspend fun handleVideoAction(video: VideoEntity, action: SwipeAction, systemTrashAuthorized: Boolean = false, appTrashOnly: Boolean = false): Long
+    suspend fun commitVideoKeeps(videos: Collection<VideoEntity>): Set<Long>
     suspend fun createMediaAuthorizationRequest(
         kind: MediaOperationKind,
         mediaUris: Collection<String>,
         isTrashed: Boolean = false,
     ): MediaAuthorizationResult
     suspend fun prepareTrashRestore(trashIds: Collection<Long>): TrashRestoreAuthorizationPlan
+    suspend fun preparePermanentDelete(trashIds: Collection<Long>): MediaAuthorizationResult
+    suspend fun photoForMediaOperation(id: Long): PhotoEntity?
+    suspend fun videoForMediaOperation(id: Long): VideoEntity?
+    suspend fun trashForMediaOperation(ids: Collection<Long>): List<TrashItemEntity>
+    suspend fun inspectMedia(identity: MediaIdentity, displayName: String, size: Long): LiveMediaState?
     suspend fun movePhotoToFolder(
         photo: PhotoEntity,
         targetRelativePath: String,
@@ -198,12 +216,17 @@ interface AppRepository {
         onProgress: (processed: Int, total: Int, stage: String) -> Unit = { _, _, _ -> },
     ): SimilarAnalysisRunResult
     suspend fun similarGroupDetail(groupId: String): SimilarGroupDetail?
+    suspend fun setSimilarGroupKeeper(groupId: String, photoId: Long): Boolean
+    /** A null result means the visible group or keeper changed before confirmation. */
+    suspend fun trashSimilarGroupPhotos(groupId: String, keeperId: Long, photoIds: Set<Long>): Set<Long>?
     suspend fun restoreTrashItem(trashId: Long)
-    suspend fun restoreTrashItemsAfterSystemAuthorization(trashIds: Collection<Long>)
-    suspend fun finalizePermanentDelete(trashIds: Collection<Long>): PermanentDeleteFinalization
+    suspend fun restoreTrashItemsAfterSystemAuthorization(trashIds: Collection<Long>): Set<Long>
+    suspend fun finalizePermanentDelete(
+        trashIds: Collection<Long>,
+        approvedUris: Collection<String> = emptyList(),
+    ): PermanentDeleteFinalization
+    suspend fun prepareUndoOperation(operationId: Long? = null, mediaType: String? = null): CleanupUndoPlan
     suspend fun restoreAllTrash()
-    suspend fun createUndoAuthorizationRequest(mediaType: String? = null): MediaAuthorizationResult
-    suspend fun undoLastActionAfterSystemAuthorization(mediaType: String? = null): Boolean
     suspend fun undoOperationAfterSystemAuthorization(operationId: Long): Boolean
     suspend fun undoLastAction(mediaType: String? = null): Boolean
     suspend fun undoOperation(operationId: Long): Boolean

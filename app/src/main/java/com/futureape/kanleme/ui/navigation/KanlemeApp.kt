@@ -1,10 +1,6 @@
 package com.futureape.kanleme.ui.navigation
 
-import android.app.Activity
 import androidx.activity.compose.LocalActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
@@ -19,6 +15,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -44,8 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
@@ -53,7 +55,6 @@ import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import androidx.navigation.NavType
@@ -66,6 +67,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.futureape.kanleme.R
 import com.futureape.kanleme.ui.components.FloatingGlassRail
+import com.futureape.kanleme.ui.components.PrimaryRailSpace
+import com.futureape.kanleme.ui.components.windowUsesNavigationRail
 import com.futureape.kanleme.ui.components.FloatingGlassNav
 import com.futureape.kanleme.ui.components.LiquidBackground
 import com.futureape.kanleme.ui.components.LocalMorphRegistry
@@ -96,46 +99,51 @@ import com.futureape.kanleme.ui.screens.TodayInHistoryScreen
 import com.futureape.kanleme.ui.screens.AnnualReportScreen
 import com.futureape.kanleme.ui.screens.AchievementsScreen
 import com.futureape.kanleme.ui.screens.VideoCleanScreen
+import com.futureape.kanleme.ui.screens.VideoReelDockContentPadding
 import com.futureape.kanleme.ui.i18n.asString
 import com.futureape.kanleme.ui.i18n.uiText
 import com.futureape.kanleme.ui.util.rememberHapticKit
 import com.futureape.kanleme.ui.viewmodel.KanlemeViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 @Composable
-fun KanlemeApp(initialShortcutTarget: String?, shortcutNonce: Long = 0L, viewModel: KanlemeViewModel = hiltViewModel()) {
+fun KanlemeApp(
+    initialShortcutTarget: String?,
+    shortcutNonce: Long = 0L,
+    viewModel: KanlemeViewModel = hiltViewModel(),
+    onShortcutHandled: (Long) -> Unit = {},
+) {
     val navController = rememberNavController()
     val morphRegistry = remember { MorphRegistry() }
     val message by viewModel.message.collectAsStateWithLifecycle()
     val pendingMediaAuthorization by viewModel.pendingMediaAuthorization.collectAsStateWithLifecycle()
-    val mediaAuthorizationLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartIntentSenderForResult(),
-    ) { result ->
-        viewModel.onMediaAuthorizationResult(result.resultCode == Activity.RESULT_OK)
-    }
+    MediaAuthorizationEffect(viewModel, pendingMediaAuthorization)
     val messageText = message?.asString()
     var visibleMessage by remember { mutableStateOf<String?>(null) }
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val validatedCatalogAccessKey by viewModel.validatedCatalogAccessKey.collectAsStateWithLifecycle()
+    val catalogRefreshing by viewModel.mediaLibraryRefreshing.collectAsStateWithLifecycle()
     val animationsEnabled = settings.photoCleanMode != PhotoCleanMode.PERFORMANCE
     val todayInHistoryPhotos by viewModel.todayInHistoryPhotos.collectAsStateWithLifecycle()
     val todayInHistoryVideos by viewModel.todayInHistoryVideos.collectAsStateWithLifecycle()
     val backStack by navController.currentBackStackEntryAsState()
     val current = backStack?.destination?.route ?: Destinations.HOME
-    if (current in advancedProfileRoutes) {
-        AdvancedSystemBars()
+    val activeEntryId = remember(navController) { mutableStateOf<String?>(null) }
+    val layoutDirection = LocalLayoutDirection.current
+    if (current in darkRoutes) {
+        DarkSystemBars()
     }
     val navIndex = NavigationContract.primaryRoutes.indexOf(current)
     var lastNavIndex by remember { mutableIntStateOf(0) }
     SideEffect { if (navIndex >= 0) lastNavIndex = navIndex }
-    val windowSize = LocalWindowInfo.current.containerSize
-    val density = LocalDensity.current
-    val screenWidthDp = with(density) { windowSize.width.toDp() }
-    val screenHeightDp = with(density) { windowSize.height.toDp() }
-    // 平板竖屏仍使用底部 Dock；只有横屏或超宽屏才切换到左侧 Rail。
-    val hasSideRailSpace = screenWidthDp >= 840.dp && screenWidthDp > screenHeightDp
-    val useSideRail = hasSideRailSpace && current in setOf(Destinations.HOME, Destinations.ME)
-    val homeBottomPadding = if (hasSideRailSpace) 30.dp else 108.dp
+    val useSideRail = windowUsesNavigationRail()
+    val homeBottomPadding = if (useSideRail) 30.dp else 108.dp
     val haptic = rememberHapticKit(settings)
+    fun openVideoCleaning() {
+        viewModel.startVideoCleaningSession()
+        navController.selectPrimaryDestination(Destinations.VIDEO)
+    }
     val openTodayInHistory = {
         if (todayInHistoryPhotos.isNotEmpty() || todayInHistoryVideos.isNotEmpty()) {
             navController.navigate(Destinations.TODAY) { launchSingleTop = true }
@@ -146,11 +154,8 @@ fun KanlemeApp(initialShortcutTarget: String?, shortcutNonce: Long = 0L, viewMod
     val transitionBackdrop = Color.Black
     val popMotion: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
         val sourceIsPrimary = initialState.destination.route in NavigationContract.primaryRoutes
-        when {
-            !animationsEnabled -> ExitTransition.None
-            sourceIsPrimary && targetState.destination.route in NavigationContract.primaryRoutes -> {
-                fadeOut(tween(MorphMotion.PeerMillis, easing = MorphMotion.Easing))
-            }
+        if (!animationsEnabled) ExitTransition.None
+        else primaryTabPopExit(layoutDirection) ?: when {
             !sourceIsPrimary && morphRegistry.hasOrigin(targetState.id, initialState.id) -> ExitTransition.None
             else -> fadeOut(tween(MorphMotion.PageMillis, easing = MorphMotion.Easing)) +
                 slideOutVertically(tween(MorphMotion.PageMillis, easing = MorphMotion.Easing)) { it / 60 }
@@ -159,42 +164,25 @@ fun KanlemeApp(initialShortcutTarget: String?, shortcutNonce: Long = 0L, viewMod
 
     DisposableEffect(navController, viewModel, morphRegistry) {
         var photoSessionOpen = false
+        var videoSessionOpen = false
         val listener = NavController.OnDestinationChangedListener { controller, destination, _ ->
-            controller.currentBackStackEntry?.let { morphRegistry.navigateTo(it.id) }
+            // Publish visibility before the leaving session clears its live screen data.
+            val entryId = controller.currentBackStackEntry?.id
+            activeEntryId.value = entryId
+            entryId?.let(morphRegistry::navigateTo)
             val photoStillOpen = destination.route == Destinations.PHOTO ||
-                (photoSessionOpen && runCatching { controller.getBackStackEntry(Destinations.PHOTO) }.isSuccess)
+                runCatching { controller.getBackStackEntry(Destinations.PHOTO) }.isSuccess
             if (photoSessionOpen && !photoStillOpen) {
                 viewModel.resetPhotoSessionDateMode()
                 viewModel.finishPhotoCleaningSession()
             }
             photoSessionOpen = photoStillOpen
+            val videoNowOpen = destination.route == Destinations.VIDEO
+            if (videoSessionOpen && !videoNowOpen) viewModel.finishVideoCleaningSession()
+            videoSessionOpen = videoNowOpen
         }
         navController.addOnDestinationChangedListener(listener)
         onDispose { navController.removeOnDestinationChangedListener(listener) }
-    }
-
-    LaunchedEffect(pendingMediaAuthorization?.request?.operationId) {
-        val pending = pendingMediaAuthorization ?: return@LaunchedEffect
-        runCatching {
-            mediaAuthorizationLauncher.launch(
-                IntentSenderRequest.Builder(pending.request.intentSender).build(),
-            )
-        }.onFailure {
-            viewModel.onMediaAuthorizationLaunchFailed()
-        }
-    }
-
-    LaunchedEffect(initialShortcutTarget, shortcutNonce) {
-        when (NavigationContract.routeForShortcut(initialShortcutTarget)) {
-            Destinations.PHOTO -> {
-                viewModel.startPhotoCleaningSession()
-                navController.navigate(Destinations.PHOTO) { launchSingleTop = true }
-            }
-            Destinations.VIDEO -> {
-                viewModel.startVideoCleaningSession()
-                navController.navigate(Destinations.VIDEO) { launchSingleTop = true }
-            }
-        }
     }
 
     LaunchedEffect(messageText) {
@@ -213,10 +201,33 @@ fun KanlemeApp(initialShortcutTarget: String?, shortcutNonce: Long = 0L, viewMod
             OnboardingScreen(onFinish = { viewModel.markOnboardingShown() })
         } else {
             MediaPermissionGate(
-                onPermissionReady = { access, accessLabel ->
-                    viewModel.onMediaAccessReady(access, accessLabel)
-                },
+                onPermissionReady = viewModel::onMediaAccessReady,
+                validatedCatalogAccessKey = validatedCatalogAccessKey,
+                catalogRefreshing = catalogRefreshing,
+                onRetryCatalog = { viewModel.refreshLibrary() },
             ) {
+            LaunchedEffect(initialShortcutTarget, shortcutNonce) {
+                val route = NavigationContract.routeForShortcut(initialShortcutTarget)
+                if (route != null) {
+                    navController.currentBackStackEntryFlow.first()
+                    viewModel.organizerScopesReady.first { it }
+                    when (route) {
+                        Destinations.PHOTO -> {
+                            viewModel.startPhotoCleaningSession()
+                            navController.navigate(route) { launchSingleTop = true }
+                        }
+                        Destinations.VIDEO -> openVideoCleaning()
+                    }
+                }
+                if (initialShortcutTarget != null) onShortcutHandled(shortcutNonce)
+            }
+            LaunchedEffect(current) {
+                if (current == Destinations.PHOTO || current == Destinations.VIDEO) {
+                    viewModel.organizerScopesReady.first { it }
+                    if (current == Destinations.PHOTO) viewModel.ensurePhotoCleaningSession()
+                    else viewModel.startVideoCleaningSession()
+                }
+            }
             CompositionLocalProvider(LocalMorphRegistry provides morphRegistry, LocalMorphOwner provides (backStack?.id ?: "root"),
                 LocalMorphAnimationsEnabled provides animationsEnabled) {
             Box(Modifier.fillMaxSize().background(transitionBackdrop)) {
@@ -227,11 +238,8 @@ fun KanlemeApp(initialShortcutTarget: String?, shortcutNonce: Long = 0L, viewMod
                     .background(transitionBackdrop),
                 enterTransition = {
                     val targetIsPrimary = targetState.destination.route in NavigationContract.primaryRoutes
-                    when {
-                        !animationsEnabled -> EnterTransition.None
-                        initialState.destination.route in NavigationContract.primaryRoutes && targetIsPrimary -> {
-                            fadeIn(tween(MorphMotion.PeerMillis, easing = MorphMotion.Easing))
-                        }
+                    if (!animationsEnabled) EnterTransition.None
+                    else primaryTabEnter(layoutDirection) ?: when {
                         !targetIsPrimary && morphRegistry.hasOrigin(initialState.id, targetState.id) -> EnterTransition.None
                         else -> fadeIn(tween(MorphMotion.PageMillis, easing = MorphMotion.Easing)) +
                             slideInVertically(tween(MorphMotion.PageMillis, easing = MorphMotion.Easing)) {
@@ -252,19 +260,16 @@ fun KanlemeApp(initialShortcutTarget: String?, shortcutNonce: Long = 0L, viewMod
                 predictivePopEnterTransition = { _ -> EnterTransition.None },
                 predictivePopExitTransition = { _ -> popMotion(this) },
             ) {
-                morphComposable(Destinations.HOME, morphEnabled = false) {
+                morphComposable(Destinations.HOME, morphEnabled = false) { entry ->
                     CleanHomeScreen(
                         viewModel = viewModel,
                         contentPadding = PaddingValues(bottom = homeBottomPadding),
-                        isActive = current == Destinations.HOME,
+                        isActive = activeEntryId.value.let { it == null || it == entry.id },
                         onPhoto = {
                             viewModel.startPhotoCleaningSession()
                             navController.navigate(Destinations.PHOTO)
                         },
-                        onVideo = {
-                            viewModel.startVideoCleaningSession()
-                            navController.navigate(Destinations.VIDEO)
-                        },
+                        onVideo = ::openVideoCleaning,
                         onTimeline = { navController.navigate(Destinations.TIMELINE) },
                         onTrash = { navController.navigate(Destinations.TRASH) },
                         onFavorites = { navController.navigate(Destinations.FAVORITES) },
@@ -277,7 +282,7 @@ fun KanlemeApp(initialShortcutTarget: String?, shortcutNonce: Long = 0L, viewMod
                         PhotoCleanScreen(
                             viewModel = viewModel,
                             onBack = { navController.popBackStack() },
-                            onOpenPhoto = { photo -> navController.navigate(Destinations.photoViewer(photo.id)) },
+                            onOpenPhoto = { photo -> navController.navigate(Destinations.photoViewer(photo.id, Destinations.PHOTO)) },
                             onBatchFinished = {
                                 navController.navigate(Destinations.TRASH) {
                                     popUpTo(Destinations.HOME) { inclusive = false }
@@ -287,10 +292,11 @@ fun KanlemeApp(initialShortcutTarget: String?, shortcutNonce: Long = 0L, viewMod
                         )
                     }
                 }
-                morphComposable(Destinations.VIDEO, morphEnabled = false) {
+                morphComposable(Destinations.VIDEO, morphEnabled = false) { entry ->
                     VideoCleanScreen(
                         viewModel,
-                        bottomContentPadding = 112.dp,
+                        bottomContentPadding = if (useSideRail) 28.dp else VideoReelDockContentPadding,
+                        isActive = activeEntryId.value == entry.id,
                         onBack = {
                             viewModel.setHomeMediaTab("photo")
                             navController.popBackStack(Destinations.HOME, false)
@@ -301,20 +307,38 @@ fun KanlemeApp(initialShortcutTarget: String?, shortcutNonce: Long = 0L, viewMod
                     TimelineScreen(
                         viewModel = viewModel,
                         onBack = { navController.popBackStack() },
-                        onOpenPhoto = { photo -> navController.navigate(Destinations.photoViewer(photo.id)) },
+                        onOpenPhoto = { photo -> navController.navigate(Destinations.photoViewer(photo.id, Destinations.TIMELINE)) },
                     )
                 }
                 morphComposable(
                     route = Destinations.VIEWER,
-                    arguments = listOf(navArgument(Destinations.VIEWER_ARG_PHOTO_ID) { type = NavType.LongType }),
+                    arguments = listOf(
+                        navArgument(Destinations.VIEWER_ARG_PHOTO_ID) { type = NavType.LongType },
+                        navArgument(Destinations.VIEWER_ARG_SOURCE) {
+                            type = NavType.StringType
+                            nullable = true
+                            defaultValue = null
+                        },
+                        navArgument(Destinations.VIEWER_ARG_GROUP) {
+                            type = NavType.StringType
+                            nullable = true
+                            defaultValue = null
+                        },
+                    ),
                 ) { entry ->
                     PhotoViewerScreen(
                         viewModel = viewModel,
                         initialPhotoId = entry.arguments?.getLong(Destinations.VIEWER_ARG_PHOTO_ID) ?: 0L,
                         onBack = { navController.popBackStack() },
+                        source = entry.arguments?.getString(Destinations.VIEWER_ARG_SOURCE),
+                        similarGroupId = entry.arguments?.getString(Destinations.VIEWER_ARG_GROUP),
                     )
                 }
-                morphComposable(Destinations.SIMILAR) { SimilarPhotosScreen(viewModel, onBack = { navController.popBackStack() }, onOpenPhoto = { id -> navController.navigate(Destinations.photoViewer(id)) }) }
+                morphComposable(Destinations.SIMILAR) {
+                    SimilarPhotosScreen(viewModel, onBack = { navController.popBackStack() }, onOpenPhoto = { groupId, photoId ->
+                        navController.navigate(Destinations.photoViewer(photoId, Destinations.SIMILAR, groupId))
+                    })
+                }
                 morphComposable(Destinations.ME, morphEnabled = false) {
                     MeScreen(
                         viewModel = viewModel,
@@ -338,6 +362,7 @@ fun KanlemeApp(initialShortcutTarget: String?, shortcutNonce: Long = 0L, viewMod
                     AdvancedFeaturesScreen(
                         onBack = { navController.popBackStack() },
                         onPhotos = { navController.navigate(Destinations.ADVANCED_PHOTO) },
+                        onSimilar = { navController.navigate(Destinations.SIMILAR) },
                         onVideos = { navController.navigate(Destinations.ADVANCED_VIDEO) },
                         onRandomVideos = { navController.navigate(Destinations.ADVANCED_RANDOM_VIDEO) },
                         onLicenses = { navController.navigate(Destinations.OPEN_SOURCE) },
@@ -360,7 +385,7 @@ fun KanlemeApp(initialShortcutTarget: String?, shortcutNonce: Long = 0L, viewMod
                     PhotoHistoryScreen(
                         viewModel = viewModel,
                         onBack = { navController.popBackStack() },
-                        onOpenPhoto = { photo -> navController.navigate(Destinations.photoViewer(photo.id)) },
+                        onOpenPhoto = { photo -> navController.navigate(Destinations.photoViewer(photo.id, Destinations.PHOTO_HISTORY)) },
                     )
                 }
                 morphComposable(Destinations.SETTINGS) {
@@ -384,7 +409,7 @@ fun KanlemeApp(initialShortcutTarget: String?, shortcutNonce: Long = 0L, viewMod
                     TodayInHistoryScreen(
                         viewModel = viewModel,
                         onBack = { navController.popBackStack() },
-                        onOpenPhoto = { photo -> navController.navigate(Destinations.photoViewer(photo.id)) },
+                        onOpenPhoto = { photo -> navController.navigate(Destinations.photoViewer(photo.id, Destinations.TODAY)) },
                     )
                 }
                 morphComposable(Destinations.ACHIEVEMENTS) { AchievementsScreen(viewModel, onBack = { navController.popBackStack() }) }
@@ -395,45 +420,19 @@ fun KanlemeApp(initialShortcutTarget: String?, shortcutNonce: Long = 0L, viewMod
             val showRail = showPrimaryNavigation && useSideRail
             val showDock = showPrimaryNavigation && !useSideRail
             val chromeDuration = if (animationsEnabled) MorphMotion.PeerMillis else 0
-            val navItems = listOf(
-                stringResource(R.string.nav_photos) to Icons.Rounded.PhotoLibrary,
-                stringResource(R.string.nav_videos) to Icons.Rounded.Movie,
-                stringResource(R.string.nav_me) to Icons.Rounded.Person,
-            )
+            val navItems = primaryNavItems()
             val selectedNavIndex = if (navIndex >= 0) navIndex else lastNavIndex
-            val onNavSelected: (Int) -> Unit = { index ->
-                val activeRoute = navController.currentBackStackEntry?.destination?.route
-                when (index) {
-                    1 -> {
-                        if (activeRoute != Destinations.VIDEO) {
-                            haptic.tick()
-                            viewModel.startVideoCleaningSession()
-                            navController.navigate(Destinations.VIDEO) {
-                                launchSingleTop = true
-                            }
-                        }
-                    }
-                    else -> {
-                        val target = if (index == 2) Destinations.ME else Destinations.HOME
-                        if (index == 0 && settings.homeMediaTab != "photo") {
-                            haptic.tick()
-                            viewModel.setHomeMediaTab("photo")
-                        } else if (target != activeRoute) {
-                            haptic.tick()
-                        }
-                        if (index == 0 && activeRoute == Destinations.VIDEO) {
-                            viewModel.setHomeMediaTab("photo")
-                            if (!navController.popBackStack(Destinations.HOME, false)) {
-                                navController.navigate(Destinations.HOME) { launchSingleTop = true }
-                            }
-                        } else if (target != activeRoute) {
-                            navController.navigate(target) {
-                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        }
-                    }
+            val onNavSelected: (Int) -> Unit = select@{ index ->
+                val target = NavigationContract.primaryRoutes[index]
+                val activeRoute = navController.currentDestination?.route
+                val resetPhotoTab = target == Destinations.HOME && settings.homeMediaTab != "photo"
+                if (target == activeRoute && !resetPhotoTab) return@select
+                haptic.tick()
+                if (resetPhotoTab) viewModel.setHomeMediaTab("photo")
+                if (target == Destinations.VIDEO) {
+                    openVideoCleaning()
+                } else {
+                    navController.selectPrimaryDestination(target)
                 }
             }
             AnimatedVisibility(
@@ -447,7 +446,7 @@ fun KanlemeApp(initialShortcutTarget: String?, shortcutNonce: Long = 0L, viewMod
                     items = navItems,
                     onSelected = onNavSelected,
                     enabled = showRail,
-                    modifier = Modifier.padding(start = 10.dp, top = 92.dp, bottom = 92.dp)
+                    modifier = Modifier.safeDrawingPadding().padding(start = 10.dp).heightIn(max = 300.dp)
                         .then(if (showRail) Modifier else Modifier.clearAndSetSemantics {}),
                 )
             }
@@ -464,7 +463,7 @@ fun KanlemeApp(initialShortcutTarget: String?, shortcutNonce: Long = 0L, viewMod
                     enabled = showDock,
                     modifier = Modifier
                         .navigationBarsPadding()
-                        .padding(bottom = 18.dp)
+                        .padding(bottom = PrimaryDockBottomPadding)
                         .then(if (showDock) Modifier else Modifier.clearAndSetSemantics {}),
                 )
             }
@@ -485,6 +484,15 @@ fun KanlemeApp(initialShortcutTarget: String?, shortcutNonce: Long = 0L, viewMod
         }
     }
 }
+
+internal val PrimaryDockBottomPadding = 18.dp
+
+@Composable
+internal fun primaryNavItems() = listOf(
+    stringResource(R.string.nav_photos) to Icons.Rounded.PhotoLibrary,
+    stringResource(R.string.nav_videos) to Icons.Rounded.Movie,
+    stringResource(R.string.nav_me) to Icons.Rounded.Person,
+)
 
 @Composable
 private fun NonBlockingStatusChip(
@@ -528,30 +536,37 @@ private fun NavGraphBuilder.morphComposable(
 ) {
     composable(route = route, arguments = arguments) { entry ->
         val animatedScope = this
-        val background = if (route in advancedProfileRoutes || route in setOf(Destinations.PHOTO, Destinations.VIDEO, Destinations.VIEWER))
+        val background = if (route in darkRoutes)
             Color.Black else MaterialTheme.colorScheme.background
-        val window = LocalWindowInfo.current.containerSize
-        val density = LocalDensity.current
-        val useRail = with(density) { window.width.toDp() >= 840.dp } && window.width > window.height &&
-            route in setOf(Destinations.HOME, Destinations.ME)
+        val useRail = route in NavigationContract.primaryRoutes && windowUsesNavigationRail()
         // Keep the morph's coordinate space fixed when a destination changes navigation chrome.
         MorphDestination(entry.id, animatedScope, background, imageDestination = route == Destinations.VIEWER,
-            morphEnabled = morphEnabled) {
-            Box(Modifier.fillMaxSize().padding(start = if (useRail) 92.dp else 0.dp)) { content(animatedScope, entry) }
+            morphEnabled = morphEnabled, entryLifecycle = entry.lifecycle) {
+            val railPadding = if (useRail) Modifier
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                .padding(start = PrimaryRailSpace) else Modifier
+            Box(Modifier.fillMaxSize().then(railPadding)) { content(animatedScope, entry) }
         }
     }
 }
 
-private val advancedProfileRoutes = setOf(
+private val darkRoutes = NavigationContract.primaryRoutes + setOf(
+    Destinations.PHOTO,
+    Destinations.VIEWER,
+    Destinations.FAVORITES,
+    Destinations.TRASH,
+    Destinations.SETTINGS,
+    Destinations.SETTINGS_WITH_PAGE,
     Destinations.ADVANCED,
     Destinations.ADVANCED_PHOTO,
+    Destinations.SIMILAR,
     Destinations.ADVANCED_VIDEO,
     Destinations.ADVANCED_RANDOM_VIDEO,
     Destinations.OPEN_SOURCE,
 )
 
 @Composable
-private fun AdvancedSystemBars() {
+internal fun DarkSystemBars() {
     val window = LocalActivity.current?.window ?: return
     DisposableEffect(window) {
         val controller = WindowCompat.getInsetsController(window, window.decorView)

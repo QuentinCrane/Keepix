@@ -9,5 +9,5 @@
     <string name="photo_guide_practice_done">You got it!</string>
     <string name="photo_guide_practice_pending">Pinch to continue</string>
     <string name="video_guide_gesture_title">More gestures</string>
-    <string name="video_guide_gesture_body">Hold to play at 2× speed; release to return to normal speed. Swipe left or right to seek.</string>
+    <string name="video_guide_gesture_body">Double-tap left to go back 10 seconds or right to skip ahead 10 seconds. Hold for 2× speed and release to restore it. Swipe horizontally to seek.</string>
 </resources>

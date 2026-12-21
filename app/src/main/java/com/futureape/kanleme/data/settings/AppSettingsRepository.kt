@@ -133,6 +133,19 @@ class AppSettingsRepository @Inject constructor(
         prefs[Keys.videoSortOrder] = sanitizeSortOrder(value)
         if (value == "random") prefs[Keys.videoRandomSeed] = seed
     }
+    suspend fun setStartupRandomSeeds(photoSeed: Long?, videoSeed: Long?) {
+        if (photoSeed == null && videoSeed == null) return
+        context.kanlemeSettingsDataStore.edit { prefs ->
+            photoSeed?.let {
+                prefs[Keys.photoSortOrder] = "random"
+                prefs[Keys.photoRandomSeed] = it
+            }
+            videoSeed?.let {
+                prefs[Keys.videoSortOrder] = "random"
+                prefs[Keys.videoRandomSeed] = it
+            }
+        }
+    }
     suspend fun setVideoFolderPath(value: String?) = editString(Keys.videoFolderPath, value.orEmpty())
     suspend fun setPhotoGuideShown(value: Boolean) = editBoolean(Keys.photoGuideShown, value)
     suspend fun setVideoGuideShown(value: Boolean) = editBoolean(Keys.videoGuideShown, value)

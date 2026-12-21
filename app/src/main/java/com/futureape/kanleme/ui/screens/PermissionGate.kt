@@ -20,11 +20,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -39,9 +42,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -59,7 +66,10 @@ import com.futureape.kanleme.ui.components.GlassSurface
  */
 @Composable
 fun MediaPermissionGate(
-    onPermissionReady: (access: MediaAccessState, accessLabel: String) -> Unit,
+    onPermissionReady: (MediaAccessState) -> Unit,
+    validatedCatalogAccessKey: String?,
+    catalogRefreshing: Boolean,
+    onRetryCatalog: () -> Unit,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -81,7 +91,7 @@ fun MediaPermissionGate(
         access = latest
         if (!changed && latest.isPartialVisualAccess) {
             // The selected-media URI set may change without changing permission booleans.
-            onPermissionReady(latest, accessLabel)
+            onPermissionReady(latest)
         }
     }
 
@@ -89,23 +99,46 @@ fun MediaPermissionGate(
         val latest = MediaAccessSnapshot.current(context)
         val changed = latest.key != access.key
         access = latest
-        if (firstResumeObserved && !changed && latest.isPartialVisualAccess) {
-            // Android 14 can keep READ_MEDIA_VISUAL_USER_SELECTED granted while the
-            // user replaces the selected photos/videos in Settings.
-            onPermissionReady(latest, accessLabel)
+        if (firstResumeObserved && !changed) {
+            // App-owned catalog generations and selected-media membership can change
+            // while backgrounded, even when permission booleans are identical.
+            onPermissionReady(latest)
         }
         firstResumeObserved = true
     }
 
-    LaunchedEffect(access.key, accessLabel) {
-        if (access.isGranted) {
-            onPermissionReady(access, accessLabel)
-        }
+    LaunchedEffect(access.key) {
+        onPermissionReady(access)
     }
 
     if (access.isGranted || permissions.isEmpty()) {
         Box(Modifier.fillMaxSize()) {
-            content()
+            val catalogVisible = access.isFullVisualAccess || validatedCatalogAccessKey == access.key
+            Box(Modifier.fillMaxSize().then(
+                if (catalogVisible) Modifier
+                else Modifier.drawWithContent { }.clearAndSetSemantics { },
+            )) { content() }
+            if (!catalogVisible) {
+                Box(Modifier.matchParentSize().pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                        }
+                    }
+                })
+                Column(
+                    modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (catalogRefreshing) {
+                        CircularProgressIndicator()
+                        Text(stringResource(R.string.photo_queue_preparing), color = Color.White)
+                    } else {
+                        Button(onClick = onRetryCatalog) { Text(stringResource(R.string.timeline_sync)) }
+                    }
+                }
+            }
             if (access.isGranted && !access.isFullVisualAccess) {
                 LimitedAccessBanner(
                     accessLabel = accessLabel,
@@ -143,15 +176,15 @@ fun MediaPermissionGate(
             )
             Surface(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 640.dp),
+                    .widthIn(max = 640.dp)
+                    .fillMaxWidth(),
                 shape = RoundedCornerShape(36.dp),
                 color = Color.White.copy(alpha = 0.08f),
                 contentColor = OnboardingText,
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
             ) {
                 Column(
-                    Modifier.padding(horizontal = 24.dp, vertical = 30.dp),
+                    Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 30.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {

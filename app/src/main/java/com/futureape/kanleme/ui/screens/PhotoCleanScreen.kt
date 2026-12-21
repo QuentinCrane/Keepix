@@ -2,10 +2,10 @@ package com.futureape.kanleme.ui.screens
 
 import com.futureape.kanleme.ui.components.MorphOrigin
 import com.futureape.kanleme.ui.components.LocalMorphOwner
+import com.futureape.kanleme.ui.components.LocalMorphRegistry
 import com.futureape.kanleme.data.repository.PhotoDateRange
 import com.futureape.kanleme.ui.util.pinchMorph
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -38,6 +38,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
@@ -83,6 +84,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -91,6 +93,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -114,23 +117,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
-import coil3.imageLoader
 import com.futureape.kanleme.data.local.PhotoEntity
 import com.futureape.kanleme.data.repository.SwipeAction
 import com.futureape.kanleme.R
 import com.futureape.kanleme.ui.components.AdaptiveWidthInfo
 import com.futureape.kanleme.ui.components.EmptyState
 import com.futureape.kanleme.ui.util.PhotoSwipeSoundPlayer
-import com.futureape.kanleme.ui.util.executeIfNotCached
 import com.futureape.kanleme.ui.util.formatDate
 import com.futureape.kanleme.ui.util.formatSize
-import com.futureape.kanleme.ui.util.imagePrefetchPolicy
-import com.futureape.kanleme.ui.util.isLowRamDevice
-import com.futureape.kanleme.ui.util.photoImageRequest
 import com.futureape.kanleme.ui.util.photoMediaKindLabel
 import com.futureape.kanleme.ui.util.rememberHapticKit
 import com.futureape.kanleme.ui.util.sharePhoto
 import com.futureape.kanleme.ui.viewmodel.KanlemeViewModel
+import com.futureape.kanleme.ui.viewmodel.PhotoBatchSummary
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -158,8 +157,9 @@ fun PhotoCleanScreen(
     val scope by viewModel.photoScope.collectAsStateWithLifecycle()
     val folders by viewModel.photoFolders.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val sessionActionCount by viewModel.photoSessionActionCount.collectAsStateWithLifecycle()
-    val lastPhotoAction by viewModel.lastPhotoAction.collectAsStateWithLifecycle()
+    val committedBatch by viewModel.photoBatchSummary.collectAsStateWithLifecycle()
+    val sessionActionCount = committedBatch.total
+    val actionsSaving by viewModel.photoActionsSaving.collectAsStateWithLifecycle()
     val undoAnimation by viewModel.photoUndoAnimation.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val haptics = rememberHapticKit(settings)
@@ -202,23 +202,21 @@ fun PhotoCleanScreen(
     val chromeVisible = !settings.photoFocusMode
     var showGuide by remember { mutableStateOf(false) }
     var showDatePicker by rememberSaveable { mutableStateOf(false) }
-    var showFolderPicker by remember { mutableStateOf(false) }
+    var showFolderPicker by rememberSaveable { mutableStateOf(false) }
     var showDayMemory by rememberSaveable { mutableStateOf(false) }
     var photoSwipeFeedback by remember { mutableStateOf(PhotoSwipeFeedback()) }
-    var guideTargets by remember { mutableStateOf<Map<PhotoGuideTarget, Rect>>(emptyMap()) }
+    val guideTargets = remember { mutableStateMapOf<PhotoGuideTarget, Rect>() }
     var batchFinishing by remember { mutableStateOf(false) }
-    var batchKeepCount by rememberSaveable { mutableIntStateOf(0) }
-    var batchFavoriteCount by rememberSaveable { mutableIntStateOf(0) }
-    var batchDeleteCount by rememberSaveable { mutableIntStateOf(0) }
-    var batchDeleteBytes by rememberSaveable { mutableStateOf(0L) }
-    var lastBatchAction by remember { mutableStateOf<SwipeAction?>(null) }
-    var lastBatchDeleteBytes by rememberSaveable { mutableStateOf(0L) }
-    var batchSummary by remember { mutableStateOf<PhotoBatchSummary?>(null) }
+    var summaryVisible by rememberSaveable { mutableStateOf(false) }
+    var summaryCount by rememberSaveable { mutableIntStateOf(0) }
+    val batchSummary = committedBatch.takeIf { summaryVisible && it.total >= summaryCount && it.total > 0 }
     var dayMemoryPinch by remember { mutableStateOf(DayMemoryPinchState()) }
     var dayMemoryOriginPhoto by remember { mutableStateOf<PhotoEntity?>(null) }
     var pendingDayMemoryMode by remember { mutableStateOf<String?>(null) }
-    var dayMemorySourceBounds by remember { mutableStateOf<Rect?>(null) }
+    var dayMemorySource by remember { mutableStateOf<MorphOrigin?>(null) }
+    var requestedMemoryPhotoId by remember { mutableStateOf<Long?>(null) }
     val morphOwner = LocalMorphOwner.current
+    val morphRegistry = LocalMorphRegistry.current
     var emptyStateVisible by remember { mutableStateOf(false) }
     var lastEmptyPhotoDeckPrepareKey by remember { mutableStateOf<Any?>(null) }
     var lastExitingPhoto by remember(scope) { mutableStateOf<PhotoEntity?>(null) }
@@ -241,13 +239,9 @@ fun PhotoCleanScreen(
         )
     }
 
-    fun clearBatchCounters() {
-        batchKeepCount = 0
-        batchFavoriteCount = 0
-        batchDeleteCount = 0
-        batchDeleteBytes = 0L
-        lastBatchAction = null
-        lastBatchDeleteBytes = 0L
+    fun closeBatchSummary() {
+        summaryVisible = false
+        summaryCount = 0
         actionsBeforeDateSelection = 0
     }
 
@@ -256,12 +250,26 @@ fun PhotoCleanScreen(
         dayMemoryPinch = DayMemoryPinchState()
     }
 
-    fun previewDayMemory(progress: Float, scale: Float) {
-        if (!dayMemoryPinch.active) {
-            dayMemoryOriginPhoto = deck.firstOrNull()
-            dayMemorySourceBounds = guideTargets[PhotoGuideTarget.PhotoCard]
+    fun loadDayMemory(photo: PhotoEntity) {
+        if (requestedMemoryPhotoId != photo.id) {
+            requestedMemoryPhotoId = photo.id
+            viewModel.loadPhotoDayMemoryWindow(photo)
         }
-        dayMemoryPinch = DayMemoryPinchState(progress = progress, scale = scale, active = true)
+    }
+
+    fun startDayMemory(photo: PhotoEntity) {
+        dayMemoryOriginPhoto = photo
+        val anchorId = "$morphOwner/photo:" + photo.id
+        dayMemorySource = morphRegistry?.anchors?.get(anchorId)
+            ?: guideTargets[PhotoGuideTarget.PhotoCard]?.let { bounds ->
+                MorphOrigin(anchorId, morphOwner, bounds, cornerRadius = 26.dp, image = photo.uri)
+            }
+        loadDayMemory(photo)
+    }
+
+    fun previewDayMemory(progress: Float) {
+        if (!dayMemoryPinch.active) deck.firstOrNull()?.let(::startDayMemory) ?: return
+        dayMemoryPinch = DayMemoryPinchState(progress = progress, active = true)
     }
 
     fun commitDayMemory() {
@@ -274,41 +282,32 @@ fun PhotoCleanScreen(
         }
     }
 
-    BackHandler(enabled = showDayMemory || dayMemoryPinch.active, onBack = ::closeDayMemory)
-
-    LaunchedEffect(batchFinishing) {
-        if (!batchFinishing) return@LaunchedEffect
-        kotlinx.coroutines.delay(650)
-        batchSummary = PhotoBatchSummary(
-            total = batchKeepCount + batchFavoriteCount + batchDeleteCount,
-            kept = batchKeepCount,
-            favorited = batchFavoriteCount,
-            deleted = batchDeleteCount,
-            deletedBytes = batchDeleteBytes,
-            lastAction = lastBatchAction,
-            lastDeletedBytes = lastBatchDeleteBytes,
-        )
-        batchFinishing = false
-    }
-
-    fun undoLastBatchAction(summary: PhotoBatchSummary) {
-        viewModel.undoPhotoCleaningAction()
-        when (summary.lastAction) {
-            SwipeAction.Keep -> batchKeepCount = (batchKeepCount - 1).coerceAtLeast(0)
-            SwipeAction.Favorite -> batchFavoriteCount = (batchFavoriteCount - 1).coerceAtLeast(0)
-            SwipeAction.Delete -> {
-                batchDeleteCount = (batchDeleteCount - 1).coerceAtLeast(0)
-                batchDeleteBytes = (batchDeleteBytes - summary.lastDeletedBytes).coerceAtLeast(0L)
+    val remainingPhotos = (dashboard.photoCount - dashboard.processedPhotoCount)
+        .coerceAtLeast(0)
+        .coerceAtLeast(deck.size)
+    val sessionProgress = cleaningSessionProgress(
+        completedActions = sessionActionCount,
+        requestedTarget = settings.photoBatchSize,
+        availableRemaining = remainingPhotos,
+    )
+    val scopeExhausted = deck.isEmpty() && !deckPreparing && !mediaLibraryRefreshing
+    LaunchedEffect(sessionActionCount, actionsSaving, sessionProgress.target, scopeExhausted) {
+        if (summaryVisible && sessionActionCount < summaryCount) closeBatchSummary()
+        if (actionsSaving > 0 || summaryVisible || sessionActionCount <= actionsBeforeDateSelection) return@LaunchedEffect
+        if (sessionActionCount >= sessionProgress.target || scopeExhausted) {
+            batchFinishing = true
+            try {
+                kotlinx.coroutines.delay(650)
+                summaryCount = sessionActionCount
+                summaryVisible = true
+            } finally {
+                batchFinishing = false
             }
-            null -> Unit
         }
-        lastBatchAction = null
-        lastBatchDeleteBytes = 0L
-        batchSummary = null
     }
 
     fun updateGuideTarget(target: PhotoGuideTarget, rect: Rect) {
-        guideTargets = guideTargets + (target to rect)
+        if (guideTargets[target] != rect) guideTargets[target] = rect
     }
 
     LaunchedEffect(
@@ -320,6 +319,7 @@ fun PhotoCleanScreen(
         scope,
         sessionActionCount,
         actionsBeforeDateSelection,
+        actionsSaving,
         batchSummary,
         batchFinishing,
     ) {
@@ -332,9 +332,8 @@ fun PhotoCleanScreen(
             emptyStateVisible = false
             return@LaunchedEffect
         }
-        if (sessionActionCount > actionsBeforeDateSelection) {
+        if (actionsSaving > 0 || sessionActionCount > actionsBeforeDateSelection) {
             emptyStateVisible = false
-            batchFinishing = true
             return@LaunchedEffect
         }
         val prepareKey = scope to (dashboard.photoCount to dashboard.processedPhotoCount)
@@ -350,50 +349,39 @@ fun PhotoCleanScreen(
         kotlinx.coroutines.delay(420)
         emptyStateVisible = true
     }
-    val imagePolicy = remember { imagePrefetchPolicy(context.isLowRamDevice()) }
-    LaunchedEffect(deck, runtimePolicy.prefetchCount, imagePolicy) {
-        deck.take(runtimePolicy.prefetchCount.coerceAtMost(imagePolicy.deckHighResolutionCount)).forEach { photo ->
-            context.imageLoader.executeIfNotCached(
-                photoImageRequest(context, photo, "clean_prefetch", 1280, 1280)
-            )
-        }
-    }
     LaunchedEffect(deck.isEmpty(), settings.photoGuideShown) {
         showGuide = deck.isNotEmpty() && !settings.photoGuideShown
     }
 
-    if (deck.isEmpty() && lastExitingPhoto == null && (batchSummary != null || batchFinishing)) {
+    if (deck.isEmpty() && lastExitingPhoto == null && dayMemoryOriginPhoto == null && (batchSummary != null || batchFinishing)) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             batchSummary?.let { summary ->
                 PhotoBatchSummaryOverlay(
                     summary = summary,
                     onContinue = {
-                        viewModel.finishPhotoCleaningSession()
-                        batchSummary = null
-                        clearBatchCounters()
+                        viewModel.startPhotoCleaningSession()
+                        closeBatchSummary()
                     },
                     onBackHome = {
                         viewModel.finishPhotoCleaningSession()
-                        batchSummary = null
                         viewModel.resetPhotoSessionDateMode()
-                        clearBatchCounters()
+                        closeBatchSummary()
                         onBack()
                     },
                     onOpenTrash = {
                         viewModel.finishPhotoCleaningSession()
-                        batchSummary = null
                         viewModel.resetPhotoSessionDateMode()
-                        clearBatchCounters()
+                        closeBatchSummary()
                         onBatchFinished()
                     },
-                    onUndoLast = { undoLastBatchAction(summary) },
+                    onUndoLast = { viewModel.undoPhotoCleaningAction(batchOnly = true) },
                 )
             }
         }
         return
     }
 
-    if (deck.isEmpty() && lastExitingPhoto == null && (deckPreparing || mediaLibraryRefreshing || !emptyStateVisible)) {
+    if (deck.isEmpty() && lastExitingPhoto == null && dayMemoryOriginPhoto == null && (deckPreparing || mediaLibraryRefreshing || !emptyStateVisible)) {
         Box(
             Modifier
                 .fillMaxSize()
@@ -474,47 +462,31 @@ fun PhotoCleanScreen(
 
     val currentPhoto = deck.firstOrNull() ?: lastExitingPhoto ?: dayMemoryOriginPhoto ?: return
     val memoryOriginPhoto = dayMemoryOriginPhoto ?: currentPhoto
-    val memoryPhotos = dayMemoryPhotos.ifEmpty { listOf(memoryOriginPhoto) }
-    val remainingPhotos = (dashboard.photoCount - dashboard.processedPhotoCount)
-        .coerceAtLeast(0)
-        .coerceAtLeast(deck.size)
-    val sessionProgress = cleaningSessionProgress(
-        completedActions = sessionActionCount,
-        requestedTarget = settings.photoBatchSize,
-        availableRemaining = remainingPhotos,
-    )
+    val memoryPhotos = dayMemoryPhotos.takeIf { requestedMemoryPhotoId == memoryOriginPhoto.id }
+        ?: listOf(memoryOriginPhoto)
     val remainingInBatch = sessionProgress.remaining.coerceAtLeast(1)
     val visibleDeck = deck.take(remainingInBatch.coerceAtMost(3))
     val dayMemoryVisible = showDayMemory || dayMemoryPinch.active
 
-    LaunchedEffect(dayMemoryVisible, memoryOriginPhoto.id) {
+    LaunchedEffect(dayMemoryVisible, dayMemoryOriginPhoto?.id, memoryOriginPhoto.id, showGuide) {
         if (dayMemoryVisible) {
-            viewModel.loadPhotoDayMemoryWindow(memoryOriginPhoto)
+            loadDayMemory(memoryOriginPhoto)
+        } else if (dayMemoryOriginPhoto == null && !showGuide) {
+            kotlinx.coroutines.delay(240)
+            loadDayMemory(memoryOriginPhoto)
         }
     }
 
     fun perform(photo: PhotoEntity, action: SwipeAction, exitTargetX: Float, exitTargetY: Float): Boolean {
-        if (batchFinishing || showGuide || viewModel.photoDeck.value.firstOrNull()?.id != photo.id) return false
+        if (batchFinishing || summaryVisible || showGuide || viewModel.photoDeck.value.firstOrNull()?.id != photo.id ||
+            sessionActionCount + viewModel.photoActionsSaving.value >= sessionProgress.target
+        ) return false
         when (action) {
             SwipeAction.Keep -> haptics.keep()
             SwipeAction.Delete -> haptics.delete()
             SwipeAction.Favorite -> haptics.favorite()
         }
-        when (action) {
-            SwipeAction.Keep -> batchKeepCount += 1
-            SwipeAction.Favorite -> batchFavoriteCount += 1
-            SwipeAction.Delete -> {
-                batchDeleteCount += 1
-                batchDeleteBytes += photo.size
-            }
-        }
-        lastBatchAction = action
-        lastBatchDeleteBytes = if (action == SwipeAction.Delete) photo.size else 0L
         viewModel.onPhotoAction(photo, action, exitTargetX, exitTargetY)
-        val nextActionCount = sessionActionCount + 1
-        if (nextActionCount >= sessionProgress.target) {
-            batchFinishing = true
-        }
         return viewModel.photoDeck.value.firstOrNull()?.id != photo.id
     }
 
@@ -525,7 +497,7 @@ fun PhotoCleanScreen(
             .fillMaxSize()
             .detectScreenPinchToMemory(
                 key = currentPhoto.id,
-                disabled = showDayMemory || showGuide,
+                disabled = showDayMemory || showGuide || (dayMemoryOriginPhoto != null && !dayMemoryPinch.active),
                 onProgress = ::previewDayMemory,
                 onCommit = ::commitDayMemory,
                 onCancel = { dayMemoryPinch = DayMemoryPinchState() },
@@ -536,6 +508,9 @@ fun PhotoCleanScreen(
                 currentPhoto = currentPhoto,
                 settings = settings,
                 displayOptions = displayOptions,
+                modifier = if (dayMemoryVisible || dayMemoryOriginPhoto != null) {
+                    Modifier.clearAndSetSemantics {}
+                } else Modifier,
                 mediaFilters = photoMediaFilters,
                 selectedMediaIndex = selectedMediaIndex,
                 onMediaSelected = { index ->
@@ -553,13 +528,7 @@ fun PhotoCleanScreen(
                 onOpenPhoto = { photo -> if (!showGuide) { haptics.tick(); onOpenPhoto(photo) } },
                 onSwipeFeedbackChanged = { photoSwipeFeedback = it },
                 photoSwipeFeedback = { photoSwipeFeedback },
-                onOpenDayMemory = {
-                    dayMemoryOriginPhoto = currentPhoto
-                    dayMemorySourceBounds = null
-                    dayMemoryPinch = DayMemoryPinchState(progress = 1f, scale = 1f, active = false)
-                    showDayMemory = true
-                },
-                onTopCardPositioned = { rect -> updateGuideTarget(PhotoGuideTarget.PhotoCard, rect) },
+                onGuideTargetPositioned = ::updateGuideTarget,
                 onUndoAnimationConsumed = { sequence -> viewModel.clearPhotoUndoAnimation(sequence) },
                 onActionCommitted = swipeSoundPlayer::play,
                  onAction = { photo, action, targetX, targetY ->
@@ -570,18 +539,9 @@ fun PhotoCleanScreen(
                      advanced
                  },
                  onDeckExitFinished = { lastExitingPhoto = null },
-                onQuickAction = { action ->
-                    val exitTargetX = if (action == SwipeAction.Keep) 980f else 0f
-                    val exitTargetY = when (action) {
-                        SwipeAction.Delete -> -1260f
-                        SwipeAction.Favorite -> 1260f
-                        SwipeAction.Keep -> 0f
-                    }
-                    perform(currentPhoto, action, exitTargetX, exitTargetY)
-                },
                 onShare = { if (!showGuide) { haptics.tick(); sharePhoto(context, currentPhoto) } },
                 onUndo = { if (!showGuide) { haptics.undo(); viewModel.undoPhotoCleaningAction() } },
-                onToggleFocus = { if (!showGuide) { haptics.tick(); viewModel.setPhotoFocusMode(!settings.photoFocusMode) } },
+                 onToggleFocus = { if (!showGuide) { haptics.tick(); viewModel.togglePhotoFocusMode() } },
                  dateFilterLabel = if (scope.dateMode.startsWith(PhotoDateRange.PREFIX)) {
                      stringResource(R.string.organizer_date_range)
                  } else organizerDateModeLabel(scope.dateMode),
@@ -597,7 +557,7 @@ fun PhotoCleanScreen(
             }
             datePicker()
             OrganizerFolderPickerOverlay(
-                visible = showFolderPicker,
+                visible = showFolderPicker && settings.autoMoveOnKeepFavorite,
                 title = stringResource(R.string.photo_archive_current_title),
                 folders = folders.ifEmpty { listOf("DCIM/Camera/", "Pictures/", "Download/") },
                 onArchive = { path -> haptics.keep(); viewModel.archivePhotoToFolder(currentPhoto, path) },
@@ -608,17 +568,14 @@ fun PhotoCleanScreen(
                 currentPhoto = memoryOriginPhoto,
                 photos = memoryPhotos,
                 entryProgress = if (showDayMemory) 1f else dayMemoryPinch.progress,
-                entryScale = dayMemoryPinch.scale,
                 entryActive = dayMemoryPinch.active,
-                morphSource = dayMemorySourceBounds?.let { bounds ->
-                    MorphOrigin(morphOwner + "/photo:" + memoryOriginPhoto.id, morphOwner, bounds,
-                        image = memoryOriginPhoto.uri)
-                },
+                morphSource = dayMemorySource,
                 onClosed = {
                     if (!dayMemoryPinch.active) {
                         viewModel.clearPhotoDayMemoryWindow()
+                        requestedMemoryPhotoId = null
                         dayMemoryOriginPhoto = null
-                        dayMemorySourceBounds = null
+                        dayMemorySource = null
                         pendingDayMemoryMode?.let(::applyPhotoDateMode)
                         pendingDayMemoryMode = null
                     }
@@ -637,44 +594,30 @@ fun PhotoCleanScreen(
                 PhotoBatchSummaryOverlay(
                     summary = summary,
                     onContinue = {
-                        viewModel.finishPhotoCleaningSession()
-                        batchSummary = null
-                        clearBatchCounters()
+                        viewModel.startPhotoCleaningSession()
+                        closeBatchSummary()
                     },
                     onBackHome = {
                         viewModel.finishPhotoCleaningSession()
-                        batchSummary = null
                         viewModel.resetPhotoSessionDateMode()
-                        clearBatchCounters()
+                        closeBatchSummary()
                         onBack()
                     },
                     onOpenTrash = {
                         viewModel.finishPhotoCleaningSession()
-                        batchSummary = null
                         viewModel.resetPhotoSessionDateMode()
-                        clearBatchCounters()
+                        closeBatchSummary()
                         onBatchFinished()
                     },
-                    onUndoLast = { undoLastBatchAction(summary) },
+                    onUndoLast = { viewModel.undoPhotoCleaningAction(batchOnly = true) },
                 )
             }
         }
     }
 
 
-private data class PhotoBatchSummary(
-    val total: Int,
-    val kept: Int,
-    val favorited: Int,
-    val deleted: Int,
-    val deletedBytes: Long,
-    val lastAction: SwipeAction?,
-    val lastDeletedBytes: Long,
-)
-
 private data class DayMemoryPinchState(
     val progress: Float = 0f,
-    val scale: Float = 1f,
     val active: Boolean = false,
 )
 
@@ -701,15 +644,15 @@ private fun PhotoBatchSummaryOverlay(
         ) {
             Surface(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 520.dp),
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
                 color = Color(0xFF090A0C).copy(alpha = 0.92f),
                 contentColor = Color.White,
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState()).padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(13.dp),
                 ) {
                     val releaseText = if (summary.deleted > 0) {
@@ -732,7 +675,7 @@ private fun PhotoBatchSummaryOverlay(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (summary.lastAction != null) {
+                        if (summary.total > 0) {
                             PhotoBatchQuietTextButton(text = stringResource(R.string.photo_batch_undo_last), onClick = onUndoLast)
                         } else {
                             Spacer(Modifier.width(1.dp))
@@ -805,12 +748,12 @@ private fun PhotoBatchSummaryAction(
 private fun Modifier.detectScreenPinchToMemory(
     key: Any,
     disabled: Boolean,
-    onProgress: (Float, Float) -> Unit,
+    onProgress: (Float) -> Unit,
     onCommit: () -> Unit,
     onCancel: () -> Unit,
 ): Modifier = pinchMorph(key = key, enabled = !disabled, opening = true,
-    onProgress = onProgress, onFinish = { commit -> if (commit) onCommit() else onCancel() })
-private enum class PhotoGuideTarget { TopBar, PhotoCard, BottomInfo, AlbumButton }
+    onProgress = { progress, _ -> onProgress(progress) }, onFinish = { commit -> if (commit) onCommit() else onCancel() })
+internal enum class PhotoGuideTarget { TopBar, PhotoCard, BottomInfo, AlbumButton }
 
 private data class PositionGuideStep(
     val target: PhotoGuideTarget,
@@ -931,17 +874,29 @@ private fun PhotoPositionGuideOverlay(
                 )
             }
             val cardOnTop = highlightRect.center.y > screenHeightPx * 0.56f
+            val cardAlignment = when {
+                highlightRect.left > screenWidthPx * 0.5f -> Alignment.CenterStart
+                highlightRect.right < screenWidthPx * 0.66f -> Alignment.CenterEnd
+                cardOnTop -> Alignment.TopCenter
+                else -> Alignment.BottomCenter
+            }
+            val cardWidth = when (cardAlignment) {
+                Alignment.CenterStart -> maxWidth * 0.46f
+                Alignment.CenterEnd -> maxWidth * 0.34f
+                else -> 560.dp
+            }
             Surface(
                 modifier = Modifier
-                    .align(if (cardOnTop) Alignment.TopCenter else Alignment.BottomCenter)
+                    .align(cardAlignment)
                     .padding(horizontal = 22.dp, vertical = 32.dp)
+                    .widthIn(max = cardWidth)
                     .fillMaxWidth(),
                 shape = RoundedCornerShape(28.dp),
                 color = guideCardColor,
                 contentColor = Color.White,
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
             ) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(stringResource(R.string.photo_guide_step, stepIndex + 1, steps.size), style = MaterialTheme.typography.labelLarge, color = guideAccent)
                     Text(stringResource(step.title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color.White)
                     Text(stringResource(step.body), style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.72f))

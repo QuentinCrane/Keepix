@@ -41,11 +41,9 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -61,7 +59,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForwardIos
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.Help
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Backup
@@ -72,7 +69,6 @@ import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Image
@@ -88,8 +84,6 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
@@ -110,7 +104,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -118,6 +111,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.annotation.StringRes
@@ -202,17 +197,6 @@ fun SettingsScreen(
     val activeSheet = activeSheetName?.let { runCatching { SettingsSheet.valueOf(it) }.getOrNull() }
     var showPhotoDatePicker by rememberSaveable { mutableStateOf(false) }
 
-    PredictiveBackHandler(enabled = page != SettingsPage.HOME && activeSheet == null && !showPhotoDatePicker) { backEvents ->
-        try {
-            backEvents.collect { event ->
-                if (animationsEnabled) pageTransitionState.seekTo(event.progress, SettingsPage.HOME)
-            }
-            pageName = SettingsPage.HOME.name
-        } catch (_: CancellationException) {
-            withContext(NonCancellable) { pageTransitionState.animateTo(page) }
-        }
-    }
-
     fun goTo(target: SettingsPage) {
         pageName = target.name
     }
@@ -226,53 +210,51 @@ fun SettingsScreen(
         CompositionLocalProvider(LocalMorphRegistry provides pageMorphs, LocalMorphOwner provides page.name) {
         AdaptiveCenter(
             modifier = Modifier.background(MaterialTheme.colorScheme.background),
-            maxWidth = 760.dp,
+            maxWidth = 1240.dp,
         ) {
-            Box(Modifier.fillMaxSize()) {
-                pageTransition.AnimatedContent(
-                    transitionSpec = {
-                        val returning = targetState == SettingsPage.HOME
-                        val hasAnchor = if (returning) pageMorphs.hasOrigin(targetState.name, initialState.name)
-                        else pageMorphs.hasOrigin(initialState.name, targetState.name)
-                        val enter = when {
-                            !animationsEnabled || returning || hasAnchor -> EnterTransition.None
-                            else -> fadeIn(tween(MorphMotion.PageMillis, easing = MorphMotion.Easing))
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val split = maxWidth >= 840.dp
+                val menuWidth = (maxWidth * 0.37f).coerceIn(324.dp, 430.dp)
+                PredictiveBackHandler(
+                    enabled = !split && page != SettingsPage.HOME && activeSheet == null && !showPhotoDatePicker,
+                ) { backEvents ->
+                    try {
+                        backEvents.collect { event ->
+                            if (animationsEnabled) pageTransitionState.seekTo(event.progress, SettingsPage.HOME)
                         }
-                        val exit = when {
-                            !animationsEnabled -> ExitTransition.None
-                            !returning && hasAnchor -> MorphMotion.anchoredExit()
-                            !returning -> ExitTransition.KeepUntilTransitionsFinished
-                            hasAnchor -> ExitTransition.None
-                            else -> fadeOut(tween(MorphMotion.PageMillis, easing = MorphMotion.Easing))
-                        }
-                        enter.togetherWith(exit).apply { targetContentZIndex = if (returning) -1f else 1f }
-                    },
-                ) { animatedPage ->
-                    MorphDestination(animatedPage.name, this, MaterialTheme.colorScheme.background) {
+                        pageName = SettingsPage.HOME.name
+                    } catch (_: CancellationException) {
+                        withContext(NonCancellable) { pageTransitionState.animateTo(page) }
+                    }
+                }
+                val detail = if (page == SettingsPage.HOME) SettingsPage.ORGANIZE else page
+                val sectionList: @Composable (SettingsPage) -> Unit = { section ->
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxSize()
+                            .then(if (split) Modifier.navigationBarsPadding() else Modifier)
                             .background(MaterialTheme.colorScheme.background)
                             .statusBarsPadding(),
-                        state = pageScrollStates[animatedPage.ordinal],
+                        state = pageScrollStates[section.ordinal],
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 34.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         item {
                             SettingsHeader(
-                                title = stringResource(animatedPage.titleRes),
+                                title = stringResource(section.titleRes),
                                 subtitle = stringResource(
-                                    if (animatedPage == SettingsPage.HOME) R.string.settings_primary_menu else R.string.settings_secondary_menu,
+                                    if (section == SettingsPage.HOME) R.string.settings_primary_menu else R.string.settings_secondary_menu,
                                 ),
-                                onBack = {
+                                onBack = if (split && section != SettingsPage.HOME) null else ({
                                     haptics.tick()
-                                    if (animatedPage == SettingsPage.HOME) onBack() else pageName = SettingsPage.HOME.name
-                                },
+                                    if (section == SettingsPage.HOME) onBack() else pageName = SettingsPage.HOME.name
+                                }),
                             )
                         }
                         item {
                             SettingsPageContent(
-                                page = animatedPage,
+                                page = section,
+                                selectedPage = if (split) detail else null,
                                 settings = settings,
                                 cumulativePhotoCount = dashboard.userStats?.totalPhotosCleared ?: 0,
                                 cumulativeVideoCount = dashboard.userStats?.totalVideosCleared ?: 0,
@@ -294,8 +276,45 @@ fun SettingsScreen(
                         }
                     }
                 }
+                if (split) {
+                    // Both lists are part of the same settings destination. Keep their scroll states
+                    // and selection when the window changes width or a shortcut opens a section.
+                    CompositionLocalProvider(LocalMorphRegistry provides null) {
+                        Row(Modifier.fillMaxSize()) {
+                            Box(Modifier.width(menuWidth)) {
+                                sectionList(SettingsPage.HOME)
+                            }
+                            Box(Modifier.weight(1f)) { sectionList(detail) }
+                        }
+                    }
+                } else {
+                    Box(Modifier.align(Alignment.TopCenter).widthIn(max = 760.dp).fillMaxSize()) {
+                        pageTransition.AnimatedContent(
+                            transitionSpec = {
+                                val returning = targetState == SettingsPage.HOME
+                                val hasAnchor = if (returning) pageMorphs.hasOrigin(targetState.name, initialState.name)
+                                else pageMorphs.hasOrigin(initialState.name, targetState.name)
+                                val enter = when {
+                                    !animationsEnabled || returning || hasAnchor -> EnterTransition.None
+                                    else -> fadeIn(tween(MorphMotion.PageMillis, easing = MorphMotion.Easing))
+                                }
+                                val exit = when {
+                                    !animationsEnabled -> ExitTransition.None
+                                    !returning && hasAnchor -> MorphMotion.anchoredExit()
+                                    !returning -> ExitTransition.KeepUntilTransitionsFinished
+                                    hasAnchor -> ExitTransition.None
+                                    else -> fadeOut(tween(MorphMotion.PageMillis, easing = MorphMotion.Easing))
+                                }
+                                enter.togetherWith(exit).apply { targetContentZIndex = if (returning) -1f else 1f }
+                            },
+                        ) { animatedPage ->
+                            MorphDestination(animatedPage.name, this, MaterialTheme.colorScheme.background) {
+                                sectionList(animatedPage)
+                            }
+                        }
+                    }
+                }
             }
-        }
         }
         if (activeSheet != null) {
             SettingsBottomSheet(
@@ -322,6 +341,7 @@ fun SettingsScreen(
 @Composable
 private fun SettingsPageContent(
     page: SettingsPage,
+    selectedPage: SettingsPage?,
     settings: AppSettings,
     cumulativePhotoCount: Int,
     cumulativeVideoCount: Int,
@@ -346,21 +366,21 @@ private fun SettingsPageContent(
         when (page) {
             SettingsPage.HOME -> {
                 SettingsGroup(listOf<@Composable () -> Unit>(
-                    { SettingsRow(Icons.Rounded.Layers, stringResource(R.string.settings_organize), stringResource(R.string.settings_organize_summary), color = Color(0xFF86A7FF), showIcon = false, onClick = { goTo(SettingsPage.ORGANIZE) }) },
-                    { SettingsRow(Icons.Rounded.Visibility, stringResource(R.string.settings_cleaning_display), cleaningDisplaySummary(settings), color = Color(0xFF86A7FF), showIcon = false, onClick = { goTo(SettingsPage.CLEANING_DISPLAY) }) },
-                    { SettingsRow(Icons.Rounded.TouchApp, stringResource(R.string.settings_experience), stringResource(R.string.settings_sound_summary, stringResource(settings.swipeSensitivity.labelRes), stringResource(settings.gestureDirection.labelRes), stringResource(if (settings.swipeSound) R.string.settings_sound_on else R.string.settings_sound_off)), color = Color(0xFFD44C84), showIcon = false, onClick = { goTo(SettingsPage.EXPERIENCE) }) },
+                    { SettingsRow(Icons.Rounded.Layers, stringResource(R.string.settings_organize), stringResource(R.string.settings_organize_summary), color = Color(0xFF86A7FF), showIcon = false, selected = selectedPage == SettingsPage.ORGANIZE, onClick = { goTo(SettingsPage.ORGANIZE) }) },
+                    { SettingsRow(Icons.Rounded.Visibility, stringResource(R.string.settings_cleaning_display), cleaningDisplaySummary(settings), color = Color(0xFF86A7FF), showIcon = false, selected = selectedPage == SettingsPage.CLEANING_DISPLAY, onClick = { goTo(SettingsPage.CLEANING_DISPLAY) }) },
+                    { SettingsRow(Icons.Rounded.TouchApp, stringResource(R.string.settings_experience), stringResource(R.string.settings_sound_summary, stringResource(settings.swipeSensitivity.labelRes), stringResource(settings.gestureDirection.labelRes), stringResource(if (settings.swipeSound) R.string.settings_sound_on else R.string.settings_sound_off)), color = Color(0xFFD44C84), showIcon = false, selected = selectedPage == SettingsPage.EXPERIENCE, onClick = { goTo(SettingsPage.EXPERIENCE) }) },
                     { SettingsSwitchRow(Icons.Rounded.Vibration, stringResource(R.string.settings_haptic_feedback), stringResource(settings.hapticLevel.labelRes), checked = settings.hapticLevel != HapticLevel.OFF, onCheckedChange = { onTick(); viewModel.setHapticLevel(if (it) HapticLevel.MEDIUM else HapticLevel.OFF) }, color = Color(0xFF86A7FF), showIcon = false) },
                     { SettingsSwitchRow(Icons.Rounded.Visibility, stringResource(R.string.settings_photo_lighting), if (settings.photoShowGestureHint) stringResource(R.string.settings_photo_lighting_on) else stringResource(R.string.settings_closed), checked = settings.photoShowGestureHint, onCheckedChange = { onTick(); viewModel.setPhotoShowGestureHint(it) }, color = Color(0xFF86A7FF), showIcon = false) },
                     { SettingsSwitchRow(Icons.Rounded.Movie, stringResource(R.string.settings_video_progress), if (settings.videoShowProgressBar) stringResource(R.string.settings_progress_thin) else stringResource(R.string.settings_hidden), checked = settings.videoShowProgressBar, onCheckedChange = { onTick(); viewModel.setVideoShowProgressBar(it) }, color = Color(0xFFB884FF), showIcon = false) },
-                    { SettingsRow(Icons.Rounded.Block, stringResource(R.string.settings_excluded_folders), if (settings.excludedFolderPaths.isEmpty()) stringResource(R.string.settings_excluded_manage) else stringResource(R.string.settings_excluded_count, settings.excludedFolderPaths.size), color = Color(0xFFE46A62), showIcon = false, onClick = { goTo(SettingsPage.EXCLUDED_FOLDERS) }) },
-                    { SettingsRow(Icons.Rounded.CleaningServices, stringResource(R.string.settings_data_updates), stringResource(R.string.settings_data_updates_summary), color = Color(0xFF6D9E65), showIcon = false, onClick = { goTo(SettingsPage.DATA) }) },
+                    { SettingsRow(Icons.Rounded.Block, stringResource(R.string.settings_excluded_folders), if (settings.excludedFolderPaths.isEmpty()) stringResource(R.string.settings_excluded_manage) else stringResource(R.string.settings_excluded_count, settings.excludedFolderPaths.size), color = Color(0xFFE46A62), showIcon = false, selected = selectedPage == SettingsPage.EXCLUDED_FOLDERS, onClick = { goTo(SettingsPage.EXCLUDED_FOLDERS) }) },
+                    { SettingsRow(Icons.Rounded.CleaningServices, stringResource(R.string.settings_data_updates), stringResource(R.string.settings_data_updates_summary), color = Color(0xFF6D9E65), showIcon = false, selected = selectedPage == SettingsPage.DATA, onClick = { goTo(SettingsPage.DATA) }) },
                 ))
                 SectionTitle(stringResource(R.string.settings_service_support))
                 SettingsGroup(listOf<@Composable () -> Unit>(
-                    { SettingsRow(Icons.AutoMirrored.Rounded.Help, stringResource(R.string.settings_faq), "", color = Color(0xFF8FA0FF), showIcon = false, onClick = { goTo(SettingsPage.HELP) }) },
-                    { SettingsRow(Icons.Rounded.Info, stringResource(R.string.settings_privacy), "", color = Color(0xFF8FA0FF), showIcon = false, onClick = { goTo(SettingsPage.PRIVACY) }) },
-                    { SettingsRow(Icons.Rounded.Info, stringResource(R.string.settings_changelog), BuildConfig.VERSION_NAME, color = Color(0xFF8FA0FF), showIcon = false, onClick = { goTo(SettingsPage.CHANGELOG) }) },
-                    { SettingsRow(Icons.Rounded.Tune, stringResource(R.string.settings_advanced), stringResource(R.string.settings_advanced_summary), color = Color(0xFF8FA0FF), showIcon = false, onClick = { goTo(SettingsPage.DIAGNOSIS) }) },
+                    { SettingsRow(Icons.AutoMirrored.Rounded.Help, stringResource(R.string.settings_faq), "", color = Color(0xFF8FA0FF), showIcon = false, selected = selectedPage == SettingsPage.HELP, onClick = { goTo(SettingsPage.HELP) }) },
+                    { SettingsRow(Icons.Rounded.Info, stringResource(R.string.settings_privacy), "", color = Color(0xFF8FA0FF), showIcon = false, selected = selectedPage == SettingsPage.PRIVACY, onClick = { goTo(SettingsPage.PRIVACY) }) },
+                    { SettingsRow(Icons.Rounded.Info, stringResource(R.string.settings_changelog), BuildConfig.VERSION_NAME, color = Color(0xFF8FA0FF), showIcon = false, selected = selectedPage == SettingsPage.CHANGELOG, onClick = { goTo(SettingsPage.CHANGELOG) }) },
+                    { SettingsRow(Icons.Rounded.Tune, stringResource(R.string.settings_advanced), stringResource(R.string.settings_advanced_summary), color = Color(0xFF8FA0FF), showIcon = false, selected = selectedPage == SettingsPage.DIAGNOSIS, onClick = { goTo(SettingsPage.DIAGNOSIS) }) },
                 ))
             }
 
@@ -369,7 +389,7 @@ private fun SettingsPageContent(
                     settings = settings,
                     selectedTab = customizeTab,
                     onSelectTab = onSelectCustomizeTab,
-                    onTogglePhotoFocusMode = { onTick(); viewModel.setPhotoFocusMode(!settings.photoFocusMode) },
+                    onTogglePhotoFocusMode = { onTick(); viewModel.togglePhotoFocusMode() },
                     onTogglePhotoTopBar = { onTick(); viewModel.setPhotoShowTopBar(!settings.photoShowTopBar) },
                     onTogglePhotoFilterChips = { onTick(); viewModel.setPhotoShowFilterChips(!settings.photoShowFilterChips) },
                     onTogglePhotoFolderChips = { onTick(); viewModel.setPhotoShowFolderChips(!settings.photoShowFolderChips) },
@@ -684,7 +704,7 @@ private fun isKeepixIosSettingsStyle(): Boolean =
         MaterialTheme.colorScheme.surfaceVariant == KeepixIosSettingsGroupedSurface
 
 @Composable
-private fun SettingsHeader(title: String, subtitle: String, onBack: () -> Unit) {
+private fun SettingsHeader(title: String, subtitle: String, onBack: (() -> Unit)?) {
     val isHome = title == stringResource(SettingsPage.HOME.titleRes)
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -702,7 +722,7 @@ private fun SettingsHeader(title: String, subtitle: String, onBack: () -> Unit) 
                 Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Surface(
+        if (onBack != null) Surface(
             onClick = onBack,
             modifier = Modifier.size(56.dp),
             shape = CircleShape,
@@ -1329,7 +1349,7 @@ private fun OrganizerDisplayCustomizer(
                 SettingsSwitchRow(
                     Icons.Rounded.Visibility,
                     "照片整理辅助控件",
-                    if (settings.photoFocusMode) "整理页只保留照片和撤回入口" else "整理页显示返回、进度、筛选、隐藏控件和底部信息",
+                    if (settings.photoFocusMode) "整理页收起筛选和底栏" else "整理页显示筛选和底栏",
                     checked = !settings.photoFocusMode,
                     onCheckedChange = { onTogglePhotoFocusMode() },
                     color = MaterialTheme.colorScheme.primary,
@@ -1338,12 +1358,17 @@ private fun OrganizerDisplayCustomizer(
         ))
         GlassSurface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), tonalAlpha = 0.82f) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("实时预览", style = MaterialTheme.typography.titleLarge)
-                Text("这是实际整理页的缩略排布预览。点按对应组件即可显示或隐藏；隐藏后会出现“点击显示”的回填按钮。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.settings_organizer_preview_title), style = MaterialTheme.typography.titleLarge)
+                Text(
+                    stringResource(R.string.settings_organizer_preview_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 TwoSegmentSelector(selectedTab = selectedTab, onSelectTab = onSelectTab)
                 if (selectedTab == "photo") {
-                    PhotoOrganizerMockPreview(
+                    PhotoOrganizerDisplayPreview(
                         settings = settings,
+                        onToggleFocus = onTogglePhotoFocusMode,
                         onToggleTopBar = onTogglePhotoTopBar,
                         onToggleFilterChips = onTogglePhotoFilterChips,
                         onToggleFolderChips = onTogglePhotoFolderChips,
@@ -1352,7 +1377,7 @@ private fun OrganizerDisplayCustomizer(
                         onToggleGestureHint = onTogglePhotoGestureHint,
                     )
                 } else {
-                    VideoOrganizerMockPreview(
+                    VideoOrganizerDisplayPreview(
                         settings = settings,
                         onToggleTopBar = onToggleVideoTopBar,
                         onToggleActionRail = onToggleVideoActionRail,
@@ -1367,7 +1392,7 @@ private fun OrganizerDisplayCustomizer(
             ComponentPalette(
                 title = "照片整理页组件",
                 items = listOf(
-                    ComponentToggleItem("顶部进度/筛选", settings.photoShowTopBar, onTogglePhotoTopBar),
+                    ComponentToggleItem("顶部进度", settings.photoShowTopBar, onTogglePhotoTopBar),
                     ComponentToggleItem("图片/时间筛选", settings.photoShowFilterChips, onTogglePhotoFilterChips),
                     ComponentToggleItem("相册按钮", settings.photoShowFolderChips, onTogglePhotoFolderChips),
                     ComponentToggleItem("底部分享/信息/撤回栏", settings.photoShowActionRail, onTogglePhotoActionRail),
@@ -1445,398 +1470,10 @@ private fun SegmentButton(text: String, selected: Boolean, modifier: Modifier = 
 }
 
 @Composable
-private fun PhotoOrganizerMockPreview(
-    settings: AppSettings,
-    onToggleTopBar: () -> Unit,
-    onToggleFilterChips: () -> Unit,
-    onToggleFolderChips: () -> Unit,
-    onToggleActionRail: () -> Unit,
-    onToggleInfoBar: () -> Unit,
-    onToggleGestureHint: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(468.dp)
-            .clip(RoundedCornerShape(30.dp))
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        Color(0xFF030406),
-                        Color(0xFF111821),
-                        Color.Black,
-                    )
-                )
-            )
-            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(30.dp))
-            .padding(14.dp),
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("沉浸式照片整理", style = MaterialTheme.typography.titleMedium, color = Color.White)
-            Text("中间是当前照片，顶部是进度、筛选和隐藏控件，底部是信息与操作入口。", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.62f))
-        }
-
-        Box(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .width(188.dp)
-                .height(278.dp)
-                .clip(RoundedCornerShape(34.dp))
-                .background(Color.White.copy(alpha = 0.08f))
-                .border(
-                    1.dp,
-                    Color.White.copy(alpha = if (settings.photoShowGestureHint) 0.18f else 0.08f),
-                    RoundedCornerShape(34.dp),
-                )
-                .clickable(onClick = onToggleGestureHint),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(Modifier.width(146.dp).height(206.dp).align(Alignment.Center).padding(top = 14.dp, start = 18.dp).clip(RoundedCornerShape(28.dp)).background(Color(0xFF334052)))
-            Box(Modifier.width(146.dp).height(206.dp).align(Alignment.Center).padding(bottom = 14.dp, end = 18.dp).clip(RoundedCornerShape(28.dp)).background(Color(0xFF6E7E93)))
-            Box(Modifier.width(144.dp).height(212.dp).align(Alignment.Center).clip(RoundedCornerShape(28.dp)).background(Color(0xFFD9E2EC))) {
-                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(72.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.44f)))))
-                Text(
-                    if (settings.photoShowGestureHint) "左右滑动 · 双指缩小" else "手势提示已隐藏",
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-        }
-
-        if (!settings.photoFocusMode) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 58.dp)
-                    .fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                PreviewDarkRailButton(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "返回", {})
-                Box(
-                    modifier = Modifier.weight(1f).widthIn(min = 0.dp),
-                    contentAlignment = Alignment.TopCenter,
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (settings.photoShowTopBar) PreviewDarkComponentBlock("顶部进度", "42% · 剩余 120", onToggleTopBar, Modifier.width(196.dp))
-                        else PreviewDarkHiddenBlock("顶部进度", onToggleTopBar, Modifier.width(196.dp))
-                        if (settings.photoShowFilterChips) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                PreviewDarkComponentBlock("图片筛选", "全部 / 截图 / 实况", onToggleFilterChips, Modifier.width(150.dp))
-                                PreviewDarkComponentBlock("媒体标签", "照片 · 剩余 120", {}, Modifier.width(150.dp))
-                            }
-                        } else {
-                            PreviewDarkHiddenBlock("图片筛选", onToggleFilterChips, Modifier.width(308.dp))
-                        }
-                    }
-                }
-                PreviewDarkRailButton(Icons.Rounded.VisibilityOff, "隐藏控件", {})
-            }
-
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (settings.photoShowInfoBar) {
-                    PreviewDarkComponentBlock(
-                        "底部信息",
-                        if (settings.photoShowFolderChips) "日期 · 相册 · 大小" else "日期 · 大小",
-                        onToggleInfoBar,
-                        Modifier.weight(1f),
-                    )
-                } else {
-                    PreviewDarkHiddenBlock("底部信息", onToggleInfoBar, Modifier.weight(1f))
-                }
-                if (settings.photoShowFolderChips) {
-                    PreviewDarkComponentBlock("信息栏相册", "文件夹入口", onToggleFolderChips, Modifier.width(112.dp))
-                } else {
-                    PreviewDarkHiddenBlock("信息栏相册", onToggleFolderChips, Modifier.width(112.dp))
-                }
-                if (settings.photoShowActionRail) PreviewDarkComponentBlock("底部操作栏", "分享 · 信息 · 撤回", onToggleActionRail, Modifier.width(138.dp))
-                else PreviewDarkHiddenBlock("底部操作栏", onToggleActionRail, Modifier.width(138.dp))
-            }
-        } else {
-            PreviewDarkComponentBlock(
-                "沉浸模式",
-                "仅保留照片与撤回入口",
-                {},
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth(0.72f),
-            )
-        }
-    }
-}
-
-@Composable
-private fun VideoOrganizerMockPreview(
-    settings: AppSettings,
-    onToggleTopBar: () -> Unit,
-    onToggleActionRail: () -> Unit,
-    onToggleInfoPanel: () -> Unit,
-    onToggleFolderChips: () -> Unit,
-    onToggleProgressBar: () -> Unit,
-) {
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 420.dp, max = 620.dp),
-    ) {
-        val previewHeight = (maxWidth / 0.72f).coerceIn(420.dp, 620.dp)
-        val showTopControls = settings.videoShowTopBar || settings.videoShowFolderChips
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(previewHeight)
-                .clip(RoundedCornerShape(30.dp))
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color(0xFF18263A), Color(0xFF0B111B), Color.Black),
-                    )
-                )
-                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(30.dp))
-                .padding(14.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .widthIn(min = 132.dp, max = 224.dp)
-                    .fillMaxHeight(0.66f)
-                    .clip(RoundedCornerShape(30.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color(0xFF536B89), Color(0xFF17263B), Color(0xFF090D14)),
-                        )
-                    )
-                    .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(30.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.Movie, contentDescription = null, modifier = Modifier.size(34.dp), tint = Color.White.copy(alpha = 0.86f))
-                    Text("当前视频", style = MaterialTheme.typography.titleMedium, color = Color.White)
-                    Text(stringResource(settings.videoDisplayMode.labelRes), style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.68f))
-                }
-            }
-
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(108.dp)
-                    .align(Alignment.TopCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Black.copy(alpha = 0.16f), Color.Transparent),
-                        )
-                    )
-            )
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(148.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.44f)),
-                        )
-                    )
-            )
-
-            if (showTopControls) {
-                VideoOrganizerTopRow(
-                    progressPercent = 42,
-                    remainingCount = 120,
-                    deletedSizeBytes = 3L * 1024L * 1024L,
-                    displayMode = settings.videoDisplayMode,
-                    dateMode = "all",
-                    showProgress = settings.videoShowTopBar,
-                    showFolderChips = settings.videoShowFolderChips,
-                    showShuffle = false,
-                    onToggleDisplayMode = {},
-                    onDateClick = {},
-                    onFolderClick = onToggleFolderChips,
-                    onShuffle = {},
-                    modifier = Modifier.align(Alignment.TopCenter),
-                    includeStatusBarsPadding = false,
-                )
-            }
-
-            if (settings.videoShowActionRail) {
-                PreviewDarkActionRail(
-                    onClick = onToggleActionRail,
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                )
-            } else {
-                PreviewDarkHiddenBlock("右侧操作栏", onToggleActionRail, Modifier.align(Alignment.CenterEnd).width(96.dp))
-            }
-
-            Column(
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (settings.videoShowInfoPanel) PreviewDarkComponentBlock("底部信息", "00:42 · 18MB · 长按 2 倍速", onToggleInfoPanel, Modifier.fillMaxWidth())
-                else PreviewDarkHiddenBlock("底部信息已隐藏", onToggleInfoPanel, Modifier.fillMaxWidth())
-                if (settings.videoShowProgressBar) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(18.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(Color.White.copy(alpha = 0.20f))
-                            .clickable(onClick = onToggleProgressBar),
-                    ) {
-                        Box(Modifier.fillMaxWidth(0.46f).height(18.dp).background(MaterialTheme.colorScheme.primary))
-                    }
-                } else {
-                    PreviewDarkHiddenBlock("进度条已隐藏", onToggleProgressBar, Modifier.fillMaxWidth())
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PreviewDarkActionRail(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier.width(58.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        PreviewDarkRailButton(Icons.AutoMirrored.Rounded.Undo, "撤回", onClick)
-        PreviewDarkRailButton(Icons.Rounded.VisibilityOff, "隐藏控制", onClick)
-        PreviewDarkRailButton(Icons.AutoMirrored.Rounded.VolumeOff, "静音", onClick)
-        PreviewDarkRailButton(Icons.Rounded.FavoriteBorder, "收藏", onClick)
-        PreviewDarkRailButton(Icons.Rounded.Delete, "待删", onClick)
-        PreviewDarkRailButton(Icons.Rounded.Share, "分享", onClick)
-    }
-}
-
-@Composable
-private fun PreviewDarkRailButton(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Surface(
-        modifier = Modifier
-            .size(48.dp)
-            .clip(CircleShape)
-            .clickable(onClick = onClick),
-        shape = CircleShape,
-        color = Color.White.copy(alpha = 0.10f),
-        contentColor = Color.White,
-        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = label, modifier = Modifier.size(22.dp))
-        }
-    }
-}
-
-@Composable
-private fun PreviewAreaTitle(title: String, subtitle: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-        Text(subtitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun PreviewComponentBlock(label: String, detail: String, onClick: () -> Unit, enabled: Boolean, color: Color, modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .height(46.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(color.copy(alpha = if (enabled) 0.18f else 0.06f))
-            .border(1.dp, color.copy(alpha = if (enabled) 0.42f else 0.18f), RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(label, style = MaterialTheme.typography.labelLarge, color = color)
-            Text(detail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-        }
-    }
-}
-
-@Composable
-private fun PreviewHiddenBlock(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .height(46.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.34f))
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label + " · 点击显示", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun PreviewDarkComponentBlock(label: String, detail: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .height(46.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color.White.copy(alpha = 0.13f))
-            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(label, style = MaterialTheme.typography.labelLarge, color = Color.White)
-            Text(detail, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.70f), maxLines = 1)
-        }
-    }
-}
-
-@Composable
-private fun PreviewDarkHiddenBlock(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .height(46.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color.White.copy(alpha = 0.06f))
-            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label + " · 点击显示", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.70f))
-    }
-}
-
-@Composable
-private fun PreviewMiniAction(label: String, color: Color, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(46.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(color.copy(alpha = 0.20f))
-            .border(1.dp, color.copy(alpha = 0.34f), RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, style = MaterialTheme.typography.labelLarge, color = color)
-    }
-}
-
-@Composable
 private fun ComponentPalette(title: String, items: List<ComponentToggleItem>) {
-    val enabledNames = items.filter { it.enabled }.joinToString("、") { it.label }.ifBlank { "未显示任何组件" }
     GlassSurface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), tonalAlpha = 0.82f) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(title, style = MaterialTheme.typography.titleLarge)
-            Text("当前显示：" + enabledNames, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items.chunked(2).forEach { rowItems ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1865,80 +1502,6 @@ private fun ComponentTogglePill(item: ComponentToggleItem, modifier: Modifier = 
         Text((if (item.enabled) "显示 · " else "隐藏 · ") + item.label, style = MaterialTheme.typography.labelLarge, color = if (item.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
-
-@Composable
-private fun PreviewTag(text: String, modifier: Modifier, onClick: () -> Unit, enabled: Boolean) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(if (enabled) MaterialTheme.colorScheme.surface.copy(alpha = 0.90f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.62f))
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f), RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-    ) {
-        Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
-    }
-}
-
-@Composable
-private fun PreviewDarkTag(text: String, modifier: Modifier, onClick: () -> Unit) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(Color.White.copy(alpha = 0.16f))
-            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-    ) {
-        Text(text, style = MaterialTheme.typography.labelMedium, color = Color.White)
-    }
-}
-
-@Composable
-private fun HiddenComponentButton(visible: Boolean, text: String, modifier: Modifier, onClick: () -> Unit) {
-    if (visible) {
-        Box(
-            modifier = modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
-                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.26f), RoundedCornerShape(999.dp))
-                .clickable(onClick = onClick)
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-        ) {
-            Text(text, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-        }
-    }
-}
-
-@Composable
-private fun SmallPreviewChip(text: String) {
-    Box(Modifier.clip(RoundedCornerShape(999.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)).padding(horizontal = 10.dp, vertical = 6.dp)) {
-        Text(text, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-    }
-}
-
-@Composable
-private fun PreviewCircle(text: String, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .size(42.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.82f))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-    }
-}
-
-private fun customizationSummary(settings: AppSettings): String {
-    val photo = enabledCount(listOf(settings.photoShowTopBar, settings.photoShowFilterChips, settings.photoShowFolderChips, settings.photoShowInfoBar, settings.photoShowGestureHint))
-    val video = enabledCount(listOf(settings.videoShowTopBar, settings.videoShowActionRail, settings.videoShowInfoPanel, settings.videoShowProgressBar))
-    val photoMode = if (settings.photoFocusMode) "照片辅助控件已隐藏" else "照片显示 " + photo + "/5"
-    return photoMode + " · 视频显示 " + video + "/4"
-}
-
-private fun enabledCount(values: List<Boolean>): Int = values.count { it }
 
 private fun folderDisplayName(folderPath: String): String {
     val normalized = folderPath.trim().replace('\\', '/').trim('/')
@@ -2055,12 +1618,14 @@ private fun SettingsRow(
     color: Color = MaterialTheme.colorScheme.primary,
     trailingContent: (@Composable () -> Unit)? = null,
     showIcon: Boolean = true,
+    selected: Boolean = false,
     onClick: () -> Unit,
 ) {
     val iosStyle = isKeepixIosSettingsStyle()
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(if (selected) Modifier.background(color.copy(alpha = 0.15f)).semantics { this.selected = true } else Modifier)
             .morphAnchor("settings:" + title, 22.dp, color = MaterialTheme.colorScheme.surface, icon = icon, tint = color)
             .clickable(onClick = onClick)
             .padding(

@@ -218,7 +218,7 @@
     <string name="video_guide_player_title">中間影片區域</string>
     <string name="video_guide_player_body">點選影片區域可播放/暫停，左右滑切換沉浸觀看和顯示按鈕；只有目前頁面建立播放器，降低閃退和卡頓機率。</string>
     <string name="video_guide_actions_title">側邊操作列</string>
-    <string name="video_guide_actions_body">播放/暫停只保留在側邊列，保留、收藏、待刪和分享集中在同一列，避免底部按鈕與資訊區重疊。</string>
+    <string name="video_guide_actions_body">右下方可收藏、待刪和分享。點選更多可回到上一部影片、切換聲音或調整顯示。</string>
     <string name="video_display_original">原始比例</string>
     <string name="video_display_fullscreen">全螢幕</string>
     <string name="video_archive_label">指定歸檔</string>
@@ -231,21 +231,29 @@
     <string name="video_age_days_ago">%1$d 天前</string>
     <string name="video_age_months_ago">%1$d 個月前</string>
     <string name="video_age_years_ago">%1$d 年前</string>
-    <string name="video_action_hide">隱藏</string>
-    <string name="video_action_show">顯示</string>
+    <string name="video_action_hide">隱藏輔助控制項</string>
+    <string name="video_action_show">顯示輔助控制項</string>
     <string name="video_action_mute">靜音</string>
-    <string name="video_action_sound">聲音</string>
+    <string name="video_action_sound">開啟聲音</string>
+    <string name="video_action_more">更多</string>
 
     <string name="delete_mode_pending_confirm">待刪確認</string>
     <string name="delete_mode_pending_confirm_desc">先放入待刪清單，確認後再處理</string>
     <string name="delete_mode_system_trash">系統垃圾桶</string>
     <string name="delete_mode_system_trash_desc">嘗試移入系統垃圾桶，不額外限制</string>
-    <string name="trash_review_subtitle">照片和影片分開處理；應用程式不會自動永久刪除，建議依複核日期處理</string>
+    <string name="trash_review_subtitle">應用程式內的項目可按建議日期複核，系統回收筒中的項目由 Android 定期清理</string>
     <string name="trash_review_badge">建議複核</string>
     <string name="trash_review_days_left">距離建議複核還有 %1$d 天</string>
     <string name="trash_review_due">已到複核日期</string>
     <string name="trash_review_due_on">建議複核：%1$s</string>
     <string name="trash_review_overdue">已到建議複核日期；仍不會自動刪除</string>
+    <string name="trash_retention_mixed">包含 Android 系統回收筒項目</string>
+    <string name="trash_retention_mixed_badge">依存放位置處理</string>
+    <string name="trash_system_label">系統回收筒</string>
+    <string name="trash_system_retention_unknown">Android 會定期清理此項目</string>
+    <string name="trash_system_expiry_due">已到系統清理日期</string>
+    <string name="trash_system_expires_in">約 %1$d 天後由系統清理</string>
+    <string name="trash_system_expires_on">預計 %1$s 由 Android 清理</string>
     <string name="trash_photo_title">照片垃圾桶</string>
     <string name="trash_video_title">影片垃圾桶</string>
     <string name="trash_empty_title">垃圾桶是空的</string>
@@ -290,7 +298,6 @@
     <string name="video_display_mode_immersive_crop_short">裁切</string>
     <string name="video_display_mode_fit_screen_short">原比例</string>
     <string name="video_display_mode_fill_width_short">滿寬</string>
-    <string name="video_display_mode_quick_action">切換顯示方式，目前%1$s</string>
     <string name="haptic_level_off">關閉</string>
     <string name="haptic_level_light">輕微</string>
     <string name="haptic_level_medium">細膩</string>
@@ -644,7 +651,7 @@
     <string name="settings_swipe_sound_disabled">已關閉 · 可在下方選擇音效</string>
     <string name="settings_sound_style">音效風格</string>
     <string name="settings_video_default_muted">開啟影片時預設靜音</string>
-    <string name="settings_video_default_muted_desc">進入影片整理時預設靜音，點側邊欄音量按鈕可恢復聲音</string>
+    <string name="settings_video_default_muted_desc">進入影片整理時預設靜音，可在更多操作中開啟聲音</string>
     <string name="settings_video_display_ratio">影片顯示比例</string>
     <string name="settings_quick_actions">整理快捷按鈕</string>
     <string name="settings_quick_actions_enabled">照片頁顯示保留、收藏、待刪</string>
@@ -718,6 +725,7 @@
     <string name="settings_help_content_title">使用說明</string>
     <string name="settings_help_content_subtitle">依照整理流程閱讀即可，所有操作都圍繞照片、影片、篩選和回收站。</string>
     <string-array name="settings_changelog_sections">
+        <item>v2.3.6 · 平板與分割畫面||平板上的照片、影片和我的共用側邊導覽列。|寬螢幕可一邊調整整理範圍，一邊查看照片卡片。整理照片時，操作按鈕會移到畫面側邊。|設定支援左右分欄，日期選擇器可並排顯示年份與月份，收藏網格會依視窗寬度調整欄數。</item>
         <item>v2.3.5 · 進階篩選與橫向播放||新增照片與影片多條件篩選，支援連續瀏覽、照片縮放和長圖閱讀。|新增資料夾隨機播放，支援包含子資料夾和重新播放目前清單。|播放器支援手動切換橫直向、播放手勢與狀態還原。|升級時遷移既有收藏、垃圾桶和整理記錄。</item>
         <item>v2.3.3 · 今日整理貼紙與匯出||首頁恢復當年今日和今日整理兩個入口，今日整理以貼紙彈窗顯示當天摘要。|今日整理貼紙可匯出並分享，不需要額外儲存權限。</item>
         <item>v2.3.2 · 照片卡組動畫與佇列穩定性||改善照片拖曳、飛出和補牌動畫，減少閃爍與跳位。|修正長圖、截圖和寬圖比例，穩定操作後的佇列補充。</item>
@@ -763,4 +771,7 @@
         <item>8. 回收站與撤銷||誤操作後優先使用撤銷。|待刪內容可在回收站復原或永久刪除，永久刪除前請確認。</item>
         <item>9. 常見問題||佇列使用連續緩衝，不等於相簿總數。|媒體不顯示時重新整理媒體庫並檢查排除規則。|切換深色模式對比後重新進入頁面。</item>
     </string-array>
+    <string name="settings_organizer_preview_title">即時預覽</string>
+    <string name="settings_organizer_preview_hint">輕點元件可調整顯示，也可使用下方開關。</string>
+    <string name="video_restore_action_rail">恢復影片操作列</string>
 </resources>

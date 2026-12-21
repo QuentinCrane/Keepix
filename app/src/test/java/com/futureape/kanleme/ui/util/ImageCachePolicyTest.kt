@@ -1,6 +1,9 @@
 package com.futureape.kanleme.ui.util
 
+import androidx.compose.ui.unit.IntSize
+import com.futureape.kanleme.data.local.PhotoEntity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -22,17 +25,39 @@ class ImageCachePolicyTest {
     }
 
     @Test
-    fun prefetchedAndDisplayedPhotosShareAKeyWhileAnimatedBackgroundsStaySeparate() {
-        assertEquals(normalizedPhotoCacheSuffix("photo_fit"), normalizedPhotoCacheSuffix("clean_prefetch"))
-        assertEquals(normalizedPhotoCacheSuffix("photo_fit"), normalizedPhotoCacheSuffix("clean_background"))
-        assertEquals("gif_background", normalizedPhotoCacheSuffix("clean_background", isGif = true))
+    fun surfaceSpecificRequestsShareTheSameGridAndViewerCacheKeys() {
+        assertEquals(normalizedPhotoCacheSuffix("photo_grid"), normalizedPhotoCacheSuffix("favorite_photo_tile"))
+        assertEquals(normalizedPhotoCacheSuffix("photo_grid"), normalizedPhotoCacheSuffix("day_memory_grid"))
         assertEquals(normalizedPhotoCacheSuffix("viewer_photo"), normalizedPhotoCacheSuffix("favorite_preview"))
     }
+
     @Test
-    fun normalDeviceKeepsCurrentPrefetchBudgetUntilMeasured() {
+    fun reusedMediaStoreIdsDoNotReuseCachedThumbnailsOrMotionClips() {
+        val original = PhotoEntity(
+            id = 31, mediaStoreId = 7, uri = "content://media/external_primary/images/media/7",
+            displayName = "image.jpg", size = 34_000L, dateTaken = 100L, dateAdded = 100L,
+            dateModified = 100L, folderPath = "DCIM/", folderName = "DCIM",
+            mimeType = "image/jpeg", width = 1200, height = 900, identityEpoch = "older",
+        )
+        val replacement = original.copy(id = 32, identityEpoch = "newer")
+
+        assertNotEquals(photoCacheKey(original, "thumb"), photoCacheKey(replacement, "thumb"))
+        assertNotEquals(motionPhotoCacheIdentity(original), motionPhotoCacheIdentity(replacement))
+    }
+
+    @Test
+    fun deckDecodesOnlyTheNeededSizeWithinTheDisplayBudget() {
+        assertEquals(IntSize(640, 896), photoDeckDecodeSize(535, 850))
+        assertEquals(IntSize(640, 896), photoDeckDecodeSize(554, 873))
+        assertEquals(IntSize(1080, 1440), photoDeckDecodeSize(4_000, 4_000))
+        assertEquals(IntSize(128, 128), photoDeckDecodeSize(0, 0))
+    }
+
+    @Test
+    fun normalDeviceUsesTheConfiguredGridPrefetchBudget() {
         assertEquals(0.30, imageMemoryCachePercent(isLowRamDevice = false), 0.0)
         assertEquals(
-            ImagePrefetchPolicy(48, 12, 54, 3),
+            ImagePrefetchPolicy(48, 12, 54),
             imagePrefetchPolicy(isLowRamDevice = false),
         )
     }
@@ -44,6 +69,5 @@ class ImageCachePolicyTest {
 
         assertTrue(policy.initialGridCount < 48)
         assertTrue(policy.visibleAfterCount < 54)
-        assertEquals(1, policy.deckHighResolutionCount)
     }
 }

@@ -9,5 +9,5 @@
     <string name="photo_guide_practice_done">就是這樣！</string>
     <string name="photo_guide_practice_pending">捏合後繼續</string>
     <string name="video_guide_gesture_title">進階手勢</string>
-    <string name="video_guide_gesture_body">長按以 2 倍速播放，放開恢復原速；左右滑動可快轉或倒轉。</string>
+    <string name="video_guide_gesture_body">雙擊左側倒退 10 秒，雙擊右側前進 10 秒。長按以 2 倍速播放，放開恢復原速。橫向滑動可定位。</string>
 </resources>

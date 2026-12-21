@@ -146,8 +146,8 @@ fun OnboardingScreen(onFinish: () -> Unit) {
 
         Surface(
             modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 760.dp),
+                .widthIn(max = 760.dp)
+                .fillMaxWidth(),
             shape = RoundedCornerShape(36.dp),
             color = Color.White.copy(alpha = 0.08f),
             contentColor = OnboardingText,

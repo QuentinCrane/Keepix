@@ -1,27 +1,26 @@
 package com.futureape.kanleme.ui.screens
 
-import com.futureape.kanleme.ui.components.MorphOverlay
 import com.futureape.kanleme.ui.components.MorphOrigin
+import com.futureape.kanleme.ui.components.MorphMotion
+import com.futureape.kanleme.ui.components.LocalMorphAnimationsEnabled
+import com.futureape.kanleme.ui.components.RetainedMorphOverlay
 import com.futureape.kanleme.ui.components.morphAnchor
 import com.futureape.kanleme.ui.util.pinchMorph
 import com.futureape.kanleme.ui.util.MediaDayKeyCache
-import androidx.compose.material.icons.rounded.CalendarMonth
+import com.futureape.kanleme.ui.util.PINCH_COMMIT_PROGRESS
 
 import android.os.SystemClock
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -33,24 +32,21 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.staggeredgrid.LazyHorizontalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -59,29 +55,15 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.FilterAlt
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Swipe
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -89,13 +71,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -103,55 +85,60 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.draw.blur
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.futureape.kanleme.ui.components.useSideControls
 import androidx.compose.ui.zIndex
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
-import coil3.imageLoader
+import coil3.compose.rememberAsyncImagePainter
 import com.futureape.kanleme.data.local.PhotoEntity
 import com.futureape.kanleme.data.repository.SwipeAction
 import com.futureape.kanleme.R
-import com.futureape.kanleme.ui.components.AdaptiveWidthInfo
-import com.futureape.kanleme.ui.components.EmptyState
-import com.futureape.kanleme.ui.util.rememberHapticKit
-import com.futureape.kanleme.ui.util.formatDate
-import com.futureape.kanleme.ui.util.formatSize
+import com.futureape.kanleme.ui.util.photoBackdropImageRequest
 import com.futureape.kanleme.ui.util.photoDisplayAspectRatio
 import com.futureape.kanleme.ui.util.photoImageRequest
 import com.futureape.kanleme.ui.util.photoThumbnailImageRequest
-import com.futureape.kanleme.ui.util.photoMediaKindLabel
-import com.futureape.kanleme.ui.viewmodel.KanlemeViewModel
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+
+internal data class PhotoCleanPreviewActions(
+    val onProgressClick: () -> Unit,
+    val onFilterClick: () -> Unit,
+    val onInfoClick: () -> Unit,
+)
 
 // Keepix immersive photo cleaning visual path. Do not put legacy Liquid Glass UI in this file.
 @Composable
@@ -172,50 +159,27 @@ internal fun ImmersivePhotoCleanContent(
     onOpenPhoto: (PhotoEntity) -> Unit,
     onSwipeFeedbackChanged: (PhotoSwipeFeedback) -> Unit,
     photoSwipeFeedback: () -> PhotoSwipeFeedback,
-    onOpenDayMemory: () -> Unit,
-    onTopCardPositioned: (Rect) -> Unit,
+    onGuideTargetPositioned: (PhotoGuideTarget, Rect) -> Unit,
     onUndoAnimationConsumed: (Long) -> Unit,
     onActionCommitted: (SwipeAction) -> Unit = {},
     onAction: (PhotoEntity, SwipeAction, Float, Float) -> Boolean,
     onDeckExitFinished: () -> Unit,
-    onQuickAction: (SwipeAction) -> Unit = {},
     onShare: () -> Unit,
     onUndo: () -> Unit,
     onToggleFocus: () -> Unit,
     dateFilterLabel: String,
     onDateClick: () -> Unit,
     onFolderClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    previewActions: PhotoCleanPreviewActions? = null,
+    contentPadding: PaddingValues? = null,
 ) {
-    val context = LocalContext.current
-    val keepActionLabel = stringResource(R.string.a11y_keep)
-    val favoriteActionLabel = stringResource(R.string.a11y_favorite)
-    val deleteActionLabel = stringResource(R.string.a11y_delete)
     val focusMode = settings.photoFocusMode
     val runtimePolicy = settings.toPhotoCleanRuntimePolicy()
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    val controlsAnimationMillis = if (runtimePolicy.animateEntry && LocalMorphAnimationsEnabled.current) 210 else 0
+    Box(modifier.fillMaxSize().clipToBounds().background(Color.Black)) {
         if (runtimePolicy.showImmersiveBackground) {
-            Crossfade(
-                targetState = currentPhoto,
-                animationSpec = tween(260, easing = FastOutSlowInEasing),
-                label = "keepix_photo_background",
-            ) { photo ->
-                val backgroundModel = remember(photo.mediaStoreId, photo.updatedAt) {
-                    photoImageRequest(context, photo, "clean_background", 1080, 1440)
-                }
-                AsyncImage(
-                    model = backgroundModel,
-                    contentDescription = null,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .blur(30.dp)
-                        .graphicsLayer {
-                            scaleX = 1.10f
-                            scaleY = 1.10f
-                            alpha = 0.70f
-                        },
-                    contentScale = ContentScale.Crop,
-                )
-            }
+            PhotoQueueBackdrop(currentPhoto)
         }
         Box(
             Modifier.fillMaxSize().background(
@@ -229,229 +193,176 @@ internal fun ImmersivePhotoCleanContent(
                 )
             )
         )
-        AdaptiveWidthInfo { _, isExpanded ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .padding(horizontal = if (isExpanded) 36.dp else 18.dp, vertical = 12.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .zIndex(5f),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Box(
-                        modifier = Modifier.width(60.dp),
-                        contentAlignment = Alignment.TopStart,
-                    ) {
-                        KeepixRoundButton(
-                            icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                            contentDescription = stringResource(R.string.a11y_back),
-                            modifier = Modifier.requiredSize(60.dp),
-                            onClick = onBack,
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .widthIn(min = 0.dp),
-                        contentAlignment = Alignment.TopCenter,
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (displayOptions.showTopBar) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                ) {
-                                    Text(
-                                        stringResource(R.string.immersive_progress_target, progressPercent),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White.copy(alpha = 0.82f),
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    KeepixProgressBar(progress = progressPercent / 100f)
-                                }
-                            }
-                            AnimatedVisibility(
-                                visible = !focusMode && displayOptions.showFilterChips,
-                                enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { -it / 3 },
-                                exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { -it / 4 },
-                            ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    PhotoMediaFilterMenu(
-                                        filters = mediaFilters,
-                                        selectedIndex = selectedMediaIndex,
-                                        onSelected = onMediaSelected,
-                                    )
-                                    KeepixTopPill(
-                                        label = dateFilterLabel,
-                                        trailing = remaining.toString(),
-                                        onClick = onDateClick,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    Box(
-                        modifier = Modifier.width(60.dp),
-                        contentAlignment = Alignment.TopEnd,
-                    ) {
-                        KeepixRoundButton(
-                            icon = if (focusMode) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                            contentDescription = stringResource(
-                                if (focusMode) R.string.photo_show_controls else R.string.photo_hide_controls,
-                            ),
-                            modifier = Modifier.requiredSize(60.dp),
-                            onClick = onToggleFocus,
-                        )
-                    }
-                }
-
+        if (displayOptions.showGestureHint) {
+            PhotoEdgeGlow(feedback = photoSwipeFeedback)
+        }
+        BoxWithConstraints(
+            Modifier.fillMaxSize()
+                .then(if (contentPadding != null) Modifier.padding(contentPadding) else Modifier.safeDrawingPadding())
+                .padding(horizontal = 16.dp),
+        ) {
+            val compactHeight = maxHeight < 420.dp
+            val showSideControls = useSideControls(maxWidth, maxHeight)
+            val stageLimit = if (showSideControls) 1360.dp else 700.dp
+            val decodeViewport = with(LocalDensity.current) {
+                IntSize(minOf(maxWidth, stageLimit).roundToPx(), maxHeight.roundToPx())
+            }
+            val header: @Composable (Modifier) -> Unit = { widthModifier ->
+                PhotoCleanHeader(
+                    displayOptions = displayOptions,
+                    focusMode = focusMode,
+                    progressPercent = progressPercent,
+                    remaining = remaining,
+                    mediaFilters = mediaFilters,
+                    selectedMediaIndex = selectedMediaIndex,
+                    dateFilterLabel = dateFilterLabel,
+                    onBack = onBack,
+                    onToggleFocus = onToggleFocus,
+                    onMediaSelected = onMediaSelected,
+                    onDateClick = onDateClick,
+                    modifier = widthModifier.onGloballyPositioned {
+                        onGuideTargetPositioned(PhotoGuideTarget.TopBar, it.boundsInRoot())
+                    },
+                    onProgressClick = previewActions?.onProgressClick,
+                    onFilterClick = previewActions?.onFilterClick,
+                    controlsAnimationMillis = controlsAnimationMillis,
+                )
                 if (runtimePolicy.showDiagnostics) {
                     PhotoDiagnosticHud(
                         previewCount = photos.size,
                         currentMediaId = currentPhoto.mediaStoreId,
                         remaining = remaining,
                         progressPercent = progressPercent,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 74.dp)
-                            .zIndex(5f),
+                        modifier = widthModifier,
                     )
                 }
-
+            }
+            val deck: @Composable (Modifier) -> Unit = { stageModifier ->
                 PhotoDeckStage(
                     photos = photos,
                     settings = settings,
                     haptics = haptics,
-                    modifier = (if (isExpanded) {
-                        Modifier
-                            .align(Alignment.Center)
-                            .widthIn(max = 700.dp)
-                            .fillMaxWidth()
-                            .fillMaxHeight(if (focusMode) 0.78f else 0.68f)
-                            .padding(top = 56.dp, bottom = if (focusMode) 44.dp else 140.dp)
-                    } else {
-                        Modifier
-                            .align(Alignment.Center)
-                            .fillMaxWidth()
-                            .fillMaxHeight(if (focusMode) 0.78f else 0.68f)
-                            .padding(top = 62.dp, bottom = if (focusMode) 46.dp else 146.dp)
-                    })
-                        .semantics(mergeDescendants = true) {
-                            role = Role.Button
-                            customActions = listOf(
-                                CustomAccessibilityAction(keepActionLabel) {
-                                    onQuickAction(SwipeAction.Keep)
-                                    true
-                                },
-                                CustomAccessibilityAction(favoriteActionLabel) {
-                                    onQuickAction(SwipeAction.Favorite)
-                                    true
-                                },
-                                CustomAccessibilityAction(deleteActionLabel) {
-                                    onQuickAction(SwipeAction.Delete)
-                                    true
-                                },
-                            )
-                        }
-                        .zIndex(1f),
+                    modifier = stageModifier,
                     onOpen = onOpenPhoto,
-                    onTopCardPositioned = onTopCardPositioned,
+                    onTopCardPositioned = { onGuideTargetPositioned(PhotoGuideTarget.PhotoCard, it) },
                     onSwipeFeedbackChanged = onSwipeFeedbackChanged,
-                    onPinchToMemory = null,
                     undoAnimation = undoAnimation,
                     onUndoAnimationConsumed = onUndoAnimationConsumed,
                     onActionCommitted = onActionCommitted,
                     onExitFinished = onDeckExitFinished,
+                    allowVerticalSwipes = previewActions == null,
+                    decodeViewport = decodeViewport,
                     onAction = onAction,
                 )
-
-                AnimatedVisibility(
-                    visible = !focusMode,
-                    enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 5 },
-                    exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { it / 5 },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(bottom = 6.dp)
-                        .zIndex(6f),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        if (displayOptions.showActionRail) {
-                            photoBottomActionOrder(settings.swapShareAndUndo).forEach { action ->
-                                when (action) {
-                                    PhotoBottomAction.SHARE -> KeepixRoundButton(
-                                        icon = Icons.Rounded.Share,
-                                        contentDescription = stringResource(R.string.a11y_share),
-                                        onClick = onShare,
-                                    )
-                                    PhotoBottomAction.INFO -> if (displayOptions.showInfoBar) {
-                                        KeepixBottomInfoBar(
-                                            photo = currentPhoto,
-                                            showFolder = displayOptions.showFolderChips,
-                                            modifier = Modifier.weight(1f),
-                                            onClick = onFolderClick,
-                                        )
-                                    }
-                                    PhotoBottomAction.UNDO -> KeepixRoundButton(
-                                        icon = Icons.AutoMirrored.Rounded.Undo,
-                                        contentDescription = stringResource(R.string.action_undo),
-                                        enabled = sessionActionCount > 0,
-                                        onClick = onUndo,
-                                    )
+            }
+            val currentDeck by rememberUpdatedState(deck)
+            val movableDeck = remember { movableContentOf<Modifier> { currentDeck(it) } }
+            val footer: @Composable (Modifier) -> Unit = { widthModifier ->
+                AnimatedContent(
+                    targetState = focusMode,
+                    modifier = widthModifier,
+                    transitionSpec = {
+                        (fadeIn(tween(controlsAnimationMillis)) togetherWith fadeOut(tween(controlsAnimationMillis)))
+                            .using(SizeTransform { _, _ -> tween(controlsAnimationMillis) })
+                    },
+                    label = "photo_clean_footer",
+                ) { focused ->
+                    PhotoCleanFooter(
+                        photo = currentPhoto,
+                        displayOptions = displayOptions,
+                        focusMode = focused,
+                        inSidePanel = showSideControls,
+                        swapShareAndUndo = settings.swapShareAndUndo,
+                        undoEnabled = sessionActionCount > 0,
+                        onShare = { if (focused == focusMode) onShare() },
+                        onUndo = { if (focused == focusMode) onUndo() },
+                        onFolderClick = { if (focused == focusMode) onFolderClick() },
+                        onInfoPositioned = { bounds ->
+                            if (focused == focusMode) {
+                                onGuideTargetPositioned(PhotoGuideTarget.BottomInfo, bounds)
+                                if (displayOptions.showFolderChips) {
+                                    onGuideTargetPositioned(PhotoGuideTarget.AlbumButton, bounds)
                                 }
                             }
-                        } else {
-                            if (displayOptions.showInfoBar) {
-                                KeepixBottomInfoBar(
-                                    photo = currentPhoto,
-                                    showFolder = displayOptions.showFolderChips,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = onFolderClick,
-                                )
-                            }
-                            PhotoOverflowActionMenu(
-                                sessionActionCount = sessionActionCount,
-                                onShare = onShare,
-                                onUndo = onUndo,
-                            )
-                        }
-                    }
-                }
-                AnimatedVisibility(
-                    visible = focusMode,
-                    enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 5 },
-                    exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { it / 5 },
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(bottom = 6.dp)
-                        .zIndex(6f),
-                ) {
-                    KeepixRoundButton(
-                        icon = Icons.AutoMirrored.Rounded.Undo,
-                        contentDescription = stringResource(R.string.action_undo),
-                        enabled = sessionActionCount > 0,
-                        onClick = onUndo,
+                        },
+                        modifier = Modifier.fillMaxWidth().then(
+                            if (focused == focusMode) Modifier else Modifier.clearAndSetSemantics {},
+                        ),
+                        onInfoClick = previewActions?.onInfoClick?.takeIf { focused == focusMode },
                     )
                 }
             }
+            val verticalPadding = if (compactHeight) 6.dp else 10.dp
+            if (showSideControls) {
+                val fullSideWidth = (maxWidth * (if (compactHeight) 0.46f else 0.34f)).coerceIn(300.dp, 416.dp)
+                val sideWidth by animateDpAsState(
+                    targetValue = if (focusMode) 192.dp else fullSideWidth,
+                    animationSpec = tween(controlsAnimationMillis),
+                    label = "photo_clean_side_width",
+                )
+                Row(
+                    Modifier.align(Alignment.Center).widthIn(max = stageLimit).fillMaxSize().padding(vertical = verticalPadding),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    movableDeck(Modifier.weight(1f).fillMaxHeight())
+                    Column(
+                        Modifier.width(sideWidth).zIndex(1f).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        header(Modifier.fillMaxWidth())
+                        footer(Modifier.fillMaxWidth())
+                    }
+                }
+            } else {
+                val contentWidth = Modifier.widthIn(max = stageLimit).fillMaxWidth()
+                Column(
+                    Modifier.fillMaxSize().padding(vertical = verticalPadding),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    header(contentWidth.zIndex(1f))
+                    movableDeck(contentWidth.weight(1f))
+                    footer(contentWidth.zIndex(1f))
+                }
+            }
         }
-        if (displayOptions.showGestureHint) {
-            PhotoEdgeGlow(feedback = photoSwipeFeedback)
+    }
+}
+
+@Composable
+internal fun PhotoQueueBackdrop(
+    photo: PhotoEntity,
+    blurRadius: Dp = 30.dp,
+    zoom: Float = 1.10f,
+    opacity: Float = 0.70f,
+) {
+    val context = LocalContext.current
+    val downsample = 4f
+    val radiusPx = with(LocalDensity.current) { blurRadius.toPx() / downsample }
+    val blur = remember(radiusPx) { BlurEffect(radiusPx, radiusPx, TileMode.Clamp) }
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        // Apply blur to the smaller layer before scaling it to cover the window.
+        Crossfade(
+            targetState = photo,
+            modifier = Modifier
+                .size(maxWidth / downsample, maxHeight / downsample)
+                .graphicsLayer {
+                    scaleX = downsample * zoom
+                    scaleY = scaleX
+                    alpha = opacity
+                    renderEffect = blur
+                },
+            animationSpec = tween(260, easing = FastOutSlowInEasing),
+            label = "keepix_photo_background",
+        ) { current ->
+            val model = remember(current.id, current.updatedAt) { photoBackdropImageRequest(context, current) }
+            AsyncImage(
+                model = model,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
         }
     }
 }
@@ -487,83 +398,11 @@ private fun PhotoDiagnosticHud(
 }
 
 @Composable
-private fun PhotoOverflowActionMenu(
-    sessionActionCount: Int,
-    onShare: () -> Unit,
-    onUndo: () -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        KeepixRoundButton(
-            icon = Icons.Rounded.MoreHoriz,
-            contentDescription = stringResource(R.string.a11y_more_actions),
-            onClick = { expanded = true },
-        )
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-        ) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.a11y_share)) },
-                leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
-                onClick = {
-                    expanded = false
-                    onShare()
-                },
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.action_undo)) },
-                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = null) },
-                enabled = sessionActionCount > 0,
-                onClick = {
-                    expanded = false
-                    onUndo()
-                },
-            )
-        }
-    }
-}
-
-@Composable
-private fun PhotoMediaFilterMenu(
-    filters: List<Pair<String, String>>,
-    selectedIndex: Int,
-    onSelected: (Int) -> Unit,
-) {
-    if (filters.isEmpty()) return
-    var expanded by remember { mutableStateOf(false) }
-    val selected = filters.getOrNull(selectedIndex) ?: filters.first()
-    Box {
-        KeepixTopPill(
-            label = selected.first,
-            trailing = selected.second,
-            onClick = { expanded = true },
-        )
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-        ) {
-            filters.forEachIndexed { index, filter ->
-                DropdownMenuItem(
-                    text = { Text(filter.first) },
-                    trailingIcon = { Text(filter.second) },
-                    onClick = {
-                        expanded = false
-                        onSelected(index)
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
 internal fun KeepixDayMemoryOverlay(
     visible: Boolean,
     currentPhoto: PhotoEntity,
     photos: List<PhotoEntity>,
     entryProgress: Float = 1f,
-    entryScale: Float = 1f,
     entryActive: Boolean = false,
     morphSource: MorphOrigin? = null,
     onClosed: () -> Unit = {},
@@ -574,31 +413,17 @@ internal fun KeepixDayMemoryOverlay(
     onApply: (String) -> Unit,
 ) {
     val context = LocalContext.current
-    val memoryScope = rememberCoroutineScope()
-    val memoryGridState = rememberLazyStaggeredGridState()
-    var memoryPhotos by remember(currentPhoto.id) { mutableStateOf(buildMemoryPhotoWindow(currentPhoto, photos)) }
+    val photoWindow = remember(currentPhoto.id, photos) { buildMemoryPhotoWindow(currentPhoto, photos) }
+    var editedPhotos by remember(currentPhoto.id) { mutableStateOf<List<PhotoEntity>?>(null) }
+    val memoryPhotos = editedPhotos ?: photoWindow
     var lastDeletedMemory by remember(currentPhoto.id) { mutableStateOf<DeletedMemoryPhoto?>(null) }
     var restoringPhotoId by remember(currentPhoto.id) { mutableStateOf<Long?>(null) }
     var memoryPlacementSequence by remember(currentPhoto.id) { mutableStateOf(0L) }
-    var memoryLocallyEdited by remember(currentPhoto.id) { mutableStateOf(false) }
-    var initialMemoryCentered by remember(currentPhoto.id) { mutableStateOf(false) }
     var requestedMemoryScrollIndex by remember(currentPhoto.id) { mutableStateOf<Int?>(null) }
     val suppressMemoryOpenUntil = remember(currentPhoto.id) { mutableLongStateOf(0L) }
-    val memoryGridIsScrolling by remember {
-        derivedStateOf { memoryGridState.isScrollInProgress }
-    }
     LaunchedEffect(visible, currentPhoto.id, photos) {
         if (visible) {
             suppressMemoryOpenUntil.longValue = SystemClock.uptimeMillis() + 120L
-            if (!memoryLocallyEdited) {
-                val nextPhotos = buildMemoryPhotoWindow(currentPhoto, photos)
-                if (nextPhotos.map { it.id } != memoryPhotos.map { it.id }) {
-                    memoryPhotos = nextPhotos
-                    initialMemoryCentered = false
-                }
-                lastDeletedMemory = null
-                restoringPhotoId = null
-            }
         }
     }
     LaunchedEffect(restoringPhotoId) {
@@ -610,105 +435,146 @@ internal fun KeepixDayMemoryOverlay(
     val initialPhotoIndex = remember(currentPhoto.id, memoryPhotos) {
         memoryPhotos.indexOfFirst { it.id == currentPhoto.id }.coerceAtLeast(0)
     }
-    var memoryScale by remember(currentPhoto.id) { mutableFloatStateOf(1f) }
+    var denseGrid by remember(currentPhoto.id) { mutableStateOf(false) }
+    var previewDenseGrid by remember(currentPhoto.id) { mutableStateOf<Boolean?>(null) }
     var returnMorphProgress by remember(currentPhoto.id) { mutableStateOf<Float?>(null) }
-    LaunchedEffect(visible, entryScale, entryActive) {
-        if (!visible) {
-            memoryScale = 1f
-        } else if (entryActive) {
-            memoryScale = entryScale.coerceIn(0.66f, 1f)
-        } else {
-            memoryScale = 1f
-        }
-    }
-    val rowCount = if (!entryActive && memoryScale < 0.86f) 3 else 2
-    val selectedPhotoIndex by remember(memoryGridState, memoryPhotos) {
-        derivedStateOf {
-            val visibleItems = memoryGridState.layoutInfo.visibleItemsInfo
-            if (visibleItems.isEmpty()) {
-                initialPhotoIndex
-            } else {
-                val viewportCenter = (memoryGridState.layoutInfo.viewportStartOffset + memoryGridState.layoutInfo.viewportEndOffset) / 2
-                visibleItems
-                    .minByOrNull { item -> abs(item.offset.x + item.size.width / 2 - viewportCenter) }
-                    ?.index
-                    ?: initialPhotoIndex
-            }.coerceIn(0, memoryPhotos.lastIndex.coerceAtLeast(0))
-        }
-    }
-    val selectedPhoto = memoryPhotos.getOrNull(selectedPhotoIndex) ?: currentPhoto
-    val memoryDayKeyById = remember(memoryPhotos) { memoryPhotos.associate { it.id to memoryDayKey(it) } }
-    val selectedDayKey = memoryDayKeyById[selectedPhoto.id] ?: memoryDayKey(selectedPhoto)
-    val memoryDayKeys = remember(memoryPhotos, memoryDayKeyById) {
-        memoryPhotos.mapNotNull { memoryDayKeyById[it.id] }.distinct()
-    }
-    val memoryFirstIndexByDayKey = remember(memoryPhotos, memoryDayKeyById) {
-        buildMap {
-            memoryPhotos.forEachIndexed { index, photo ->
-                val key = memoryDayKeyById[photo.id] ?: return@forEachIndexed
-                if (!containsKey(key)) put(key, index)
-            }
-        }
-    }
-    val memoryDayRanges = remember(memoryPhotos, memoryDayKeys, memoryFirstIndexByDayKey) {
-        memoryDayKeys.mapIndexedNotNull { index, key ->
-            val startIndex = memoryFirstIndexByDayKey[key] ?: return@mapIndexedNotNull null
-            val nextKey = memoryDayKeys.getOrNull(index + 1)
-            val endExclusive = nextKey?.let(memoryFirstIndexByDayKey::get) ?: memoryPhotos.size
-            MemoryDayRange(
-                startIndex = startIndex,
-                endExclusive = endExclusive.coerceAtLeast(startIndex + 1),
-            )
-        }
-    }
-    var lastDensityScrollIndex by remember(currentPhoto.id, memoryPhotos.size, rowCount) { mutableStateOf(-1) }
-    val densityScrollJob = remember(currentPhoto.id) { arrayOf<Job?>(null) }
-    val rowModeProgress = remember { Animatable(1f) }
-    LaunchedEffect(rowCount) {
-        rowModeProgress.snapTo(0f)
-        rowModeProgress.animateTo(1f, animationSpec = tween(220, easing = FastOutSlowInEasing))
-    }
-    LaunchedEffect(memoryGridState) {
-        snapshotFlow { memoryGridState.isScrollInProgress }.collect { scrolling ->
-            if (scrolling) {
-                suppressMemoryOpenUntil.longValue = SystemClock.uptimeMillis() + 120L
-            }
-        }
-    }
-    val scrollProgress = memoryProgressForIndex(selectedPhotoIndex, memoryDayRanges)
-    MorphOverlay(
+    val rowCount = if (!entryActive && (previewDenseGrid ?: denseGrid)) 3 else 2
+    RetainedMorphOverlay(
         visible = visible,
-        modifier = Modifier.fillMaxSize().zIndex(20f),
         source = morphSource,
         gestureProgress = if (entryActive) entryProgress else returnMorphProgress,
         onDismiss = onDismiss,
         onClosed = {
-            memoryLocallyEdited = false
+            editedPhotos = null
+            lastDeletedMemory = null
+            restoringPhotoId = null
             requestedMemoryScrollIndex = null
+            denseGrid = false
+            previewDenseGrid = null
+            returnMorphProgress = null
             onClosed()
         },
-    ) {
-        Box(
+        duration = 560,
+        easing = FastOutSlowInEasing,
+    ) { origin, progress ->
+        val memoryScope = rememberCoroutineScope()
+        val memoryGridState = androidx.compose.runtime.key(currentPhoto.id) {
+            rememberLazyStaggeredGridState(initialFirstVisibleItemIndex = initialPhotoIndex)
+        }
+        val memoryGridIsScrolling by remember(memoryGridState) {
+            derivedStateOf { memoryGridState.isScrollInProgress }
+        }
+        var showingSourceDay by remember(currentPhoto.id) { mutableStateOf(true) }
+        val memoryScroll = remember(currentPhoto.id) {
+            object : NestedScrollConnection {
+                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                    if (source == NestedScrollSource.UserInput && available.x != 0f) showingSourceDay = false
+                    return Offset.Zero
+                }
+            }
+        }
+        val selectedPhotoIndex by remember(memoryGridState, memoryPhotos) {
+            derivedStateOf {
+                val visibleItems = memoryGridState.layoutInfo.visibleItemsInfo
+                if (showingSourceDay || visibleItems.isEmpty()) {
+                    initialPhotoIndex
+                } else {
+                    val viewportCenter = (memoryGridState.layoutInfo.viewportStartOffset + memoryGridState.layoutInfo.viewportEndOffset) / 2
+                    visibleItems
+                        .minByOrNull { item -> abs(item.offset.x + item.size.width / 2 - viewportCenter) }
+                        ?.index
+                        ?: initialPhotoIndex
+                }.coerceIn(0, memoryPhotos.lastIndex.coerceAtLeast(0))
+            }
+        }
+        val selectedPhoto = memoryPhotos.getOrNull(selectedPhotoIndex) ?: currentPhoto
+        val memoryDayKeyById = remember(memoryPhotos) { memoryPhotos.associate { it.id to memoryDayKey(it) } }
+        val selectedDayKey = memoryDayKeyById[selectedPhoto.id] ?: memoryDayKey(selectedPhoto)
+        val memoryDayKeys = remember(memoryPhotos, memoryDayKeyById) {
+            memoryPhotos.mapNotNull { memoryDayKeyById[it.id] }.distinct()
+        }
+        val memoryFirstIndexByDayKey = remember(memoryPhotos, memoryDayKeyById) {
+            buildMap {
+                memoryPhotos.forEachIndexed { index, photo ->
+                    val key = memoryDayKeyById[photo.id] ?: return@forEachIndexed
+                    if (!containsKey(key)) put(key, index)
+                }
+            }
+        }
+        val memoryDayRanges = remember(memoryPhotos, memoryDayKeys, memoryFirstIndexByDayKey) {
+            memoryDayKeys.mapIndexedNotNull { index, key ->
+                val startIndex = memoryFirstIndexByDayKey[key] ?: return@mapIndexedNotNull null
+                val nextKey = memoryDayKeys.getOrNull(index + 1)
+                val endExclusive = nextKey?.let(memoryFirstIndexByDayKey::get) ?: memoryPhotos.size
+                MemoryDayRange(
+                    startIndex = startIndex,
+                    endExclusive = endExclusive.coerceAtLeast(startIndex + 1),
+                )
+            }
+        }
+        var lastDensityScrollIndex by remember(currentPhoto.id, memoryPhotos.size, rowCount) { mutableStateOf(-1) }
+        val densityScrollJob = remember(currentPhoto.id) { arrayOf<Job?>(null) }
+        LaunchedEffect(memoryGridState) {
+            snapshotFlow { memoryGridState.isScrollInProgress }.collect { scrolling ->
+                if (scrolling) {
+                    suppressMemoryOpenUntil.longValue = SystemClock.uptimeMillis() + 120L
+                }
+            }
+        }
+        val scrollProgress = memoryProgressForIndex(selectedPhotoIndex, memoryDayRanges)
+        var hostBounds by remember { mutableStateOf(Rect.Zero) }
+        var gridBounds by remember { mutableStateOf(Rect.Zero) }
+        var originTileBounds by remember(currentPhoto.id) { mutableStateOf(Rect.Zero) }
+        val originTileOnScreen by remember(memoryGridState, currentPhoto.id) {
+            derivedStateOf { memoryGridState.layoutInfo.visibleItemsInfo.any { it.key == currentPhoto.id } }
+        }
+        val source = origin?.takeIf { !it.bounds.isEmpty && it.bounds.overlaps(hostBounds) }
+        val heroTarget = originTileBounds.takeIf {
+            originTileOnScreen && !it.isEmpty && gridBounds.contains(it.center)
+        }
+        val interactive by remember(progress, visible) { derivedStateOf { visible && progress() >= 0.94f } }
+        val chromeAlpha = { ((progress() - 0.32f) / 0.58f).coerceIn(0f, 1f) }
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.90f))
+                .zIndex(30f)
+                .onGloballyPositioned { hostBounds = it.boundsInRoot() }
+                .drawBehind { drawRect(Color.Black, alpha = progress()) }
                 .statusBarsPadding()
                 .padding(horizontal = 18.dp, vertical = 12.dp)
+                .then(if (interactive) Modifier else Modifier.clearAndSetSemantics {})
+                .pointerInput(interactive) {
+                    if (!interactive) awaitPointerEventScope {
+                        while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                    }
+                }
                 .pinchMorph(
-                    key = currentPhoto.id,
+                    key = currentPhoto.id to denseGrid,
+                    enabled = visible && !entryActive,
                     opening = false,
-                    onAlternativeScale = { memoryScale = it.coerceIn(0.66f, 1f) },
-                    onProgress = { progress, _ ->
-                        returnMorphProgress = 1f - progress
+                    onProgress = { pinchProgress, _ ->
+                        if (denseGrid) previewDenseGrid = pinchProgress < PINCH_COMMIT_PROGRESS
+                        else returnMorphProgress = 1f - pinchProgress
                     },
                     onFinish = { commit ->
+                        previewDenseGrid = null
                         returnMorphProgress = null
-                        if (commit) onDismiss()
+                        if (commit) {
+                            if (denseGrid) denseGrid = false else onDismiss()
+                        }
+                    },
+                    onOppositeProgress = if (denseGrid) null else { pinchProgress ->
+                        previewDenseGrid = pinchProgress >= PINCH_COMMIT_PROGRESS
+                    },
+                    onOppositeFinish = if (denseGrid) null else { commit ->
+                        previewDenseGrid = null
+                        if (commit) denseGrid = true
                     },
                 ),
         ) {
+            val compactHeight = maxHeight < 450.dp
             Row(
-                modifier = Modifier.fillMaxWidth().zIndex(2f),
+                modifier = Modifier.fillMaxWidth().zIndex(2f).graphicsLayer { alpha = chromeAlpha() },
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -735,29 +601,19 @@ internal fun KeepixDayMemoryOverlay(
             BoxWithConstraints(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .fillMaxWidth()
-                    .padding(top = 84.dp, bottom = 142.dp),
+                    .fillMaxSize()
+                    .padding(top = if (compactHeight) 54.dp else 84.dp, bottom = if (compactHeight) 74.dp else 122.dp)
+                    .onGloballyPositioned { gridBounds = it.boundsInRoot() },
             ) {
                 val density = LocalDensity.current
                 val gap = 10.dp
-                val targetRowHeight = if (rowCount == 3) {
-                    (maxHeight - gap * 2) / 3
-                } else {
-                    (maxHeight - gap) / 2
-                }
                 val rowHeight by animateDpAsState(
-                    targetValue = targetRowHeight,
+                    targetValue = ((maxHeight - gap * (rowCount - 1)) / rowCount).coerceAtLeast(1.dp),
                     animationSpec = tween(220, easing = FastOutSlowInEasing),
                     label = "day_memory_row_height",
                 )
-                val verticalGap by animateDpAsState(
-                    targetValue = if (rowCount == 2) 18.dp else 12.dp,
-                    animationSpec = tween(220, easing = FastOutSlowInEasing),
-                    label = "day_memory_vertical_gap",
-                )
-                LaunchedEffect(visible, currentPhoto.id, initialPhotoIndex, memoryPhotos.size, memoryLocallyEdited) {
-                    if (!visible || memoryPhotos.isEmpty() || initialMemoryCentered || memoryLocallyEdited) return@LaunchedEffect
-                    initialMemoryCentered = true
+                LaunchedEffect(visible, currentPhoto.id, initialPhotoIndex, memoryPhotos.size) {
+                    if (!visible || memoryPhotos.isEmpty() || editedPhotos != null) return@LaunchedEffect
                     memoryGridState.scrollToItem(initialPhotoIndex)
                     withFrameNanos { }
                     if (memoryGridState.isScrollInProgress) return@LaunchedEffect
@@ -789,16 +645,10 @@ internal fun KeepixDayMemoryOverlay(
                     state = memoryGridState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer {
-                            val progress = rowModeProgress.value
-                            alpha = 0.84f + progress * 0.16f
-                            val modeScale = 0.982f + progress * 0.018f
-                            scaleX = modeScale
-                            scaleY = modeScale
-                        },
-                    contentPadding = PaddingValues(horizontal = maxWidth * 0.34f),
+                        .nestedScroll(memoryScroll),
+                    contentPadding = PaddingValues(horizontal = maxWidth * 0.42f),
                     horizontalItemSpacing = gap,
-                    verticalArrangement = Arrangement.spacedBy(verticalGap),
+                    verticalArrangement = Arrangement.spacedBy(gap),
                 ) {
                     itemsIndexed(memoryPhotos, key = { _, photo -> photo.id }) { _, photo ->
                         val photoHeight = rowHeight
@@ -810,6 +660,13 @@ internal fun KeepixDayMemoryOverlay(
                             placementAnimationKey = memoryPlacementSequence,
                             placementAnimationsEnabled = memoryPlacementSequence > 0L && !memoryGridIsScrolling,
                             openSuppressedUntilMillis = suppressMemoryOpenUntil.longValue,
+                            transitionProgress = progress,
+                            transitionViewport = gridBounds,
+                            transitionCenter = Offset(heroTarget?.center?.x ?: gridBounds.center.x, gridBounds.center.y),
+                            isTransitionHero = photo.id == currentPhoto.id && source != null && heroTarget != null,
+                            onPositioned = if (photo.id == currentPhoto.id) {
+                                { originTileBounds = it }
+                            } else null,
                             modifier = Modifier
                                 .width(photoWidth)
                                 .fillMaxHeight(),
@@ -818,9 +675,9 @@ internal fun KeepixDayMemoryOverlay(
                                 val index = memoryPhotos.indexOfFirst { it.id == photo.id }
                                 if (index >= 0) {
                                     lastDeletedMemory = DeletedMemoryPhoto(photo = photo, index = index)
-                                    memoryLocallyEdited = true
+                                    showingSourceDay = false
                                     memoryPlacementSequence += 1L
-                                    memoryPhotos = memoryPhotos.filterNot { it.id == photo.id }
+                                    editedPhotos = memoryPhotos.filterNot { it.id == photo.id }
                                     suppressMemoryOpenUntil.longValue = SystemClock.uptimeMillis() + 160L
                                 }
                                 onDelete(photo)
@@ -833,7 +690,8 @@ internal fun KeepixDayMemoryOverlay(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 14.dp)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .graphicsLayer { alpha = chromeAlpha() },
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Surface(
@@ -851,6 +709,7 @@ internal fun KeepixDayMemoryOverlay(
                             icon = Icons.Rounded.Swipe,
                             contentDescription = stringResource(R.string.a11y_memory_jump),
                             onClick = {
+                                showingSourceDay = lastDeletedMemory == null
                                 requestedMemoryScrollIndex = lastDeletedMemory
                                     ?.index
                                     ?.coerceIn(0, memoryPhotos.lastIndex.coerceAtLeast(0))
@@ -873,6 +732,7 @@ internal fun KeepixDayMemoryOverlay(
                                     }
                                 },
                                 onSelect = { fraction ->
+                                    showingSourceDay = false
                                     suppressMemoryOpenUntil.longValue = SystemClock.uptimeMillis() + 120L
                                     val targetIndex = memoryIndexForProgress(fraction, memoryDayRanges, initialPhotoIndex)
                                     val scrollIndex = (targetIndex - rowCount * 2).coerceAtLeast(0)
@@ -893,9 +753,8 @@ internal fun KeepixDayMemoryOverlay(
                                 val deleted = lastDeletedMemory
                                 if (deleted != null && memoryPhotos.none { it.id == deleted.photo.id }) {
                                     val insertAt = deleted.index.coerceIn(0, memoryPhotos.size)
-                                    memoryLocallyEdited = true
                                     memoryPlacementSequence += 1L
-                                    memoryPhotos = memoryPhotos.toMutableList().apply { add(insertAt, deleted.photo) }
+                                    editedPhotos = memoryPhotos.toMutableList().apply { add(insertAt, deleted.photo) }
                                     restoringPhotoId = deleted.photo.id
                                     requestedMemoryScrollIndex = insertAt
                                     suppressMemoryOpenUntil.longValue = SystemClock.uptimeMillis() + 160L
@@ -908,7 +767,66 @@ internal fun KeepixDayMemoryOverlay(
                 }
             }
         }
+        if (source != null) {
+            DayMemoryHero(currentPhoto, source, heroTarget, hostBounds, progress, Modifier.fillMaxSize().zIndex(31f))
+        }
     }
+}
+
+@Composable
+private fun DayMemoryHero(
+    photo: PhotoEntity,
+    origin: MorphOrigin,
+    tile: Rect?,
+    host: Rect,
+    progress: () -> Float,
+    modifier: Modifier,
+) {
+    val context = LocalContext.current
+    val sharedPainter = origin.photo?.painter?.takeIf { origin.photo.photoId == photo.id }
+    val painter = sharedPainter ?: rememberAsyncImagePainter(
+        remember(context, photo.mediaStoreId, photo.updatedAt) {
+            photoImageRequest(context, photo, "photo_fit", 1080, 1440)
+        },
+    )
+    Box(modifier.drawWithCache {
+        val available = origin.bounds.translate(-host.topLeft)
+        val sourceAspect = origin.photo?.decodedSize?.let { it.width / it.height } ?: origin.imageAspectRatio
+        val source = if (origin.imageAspectRatio != null && sourceAspect != null && sourceAspect > 0f) {
+            val width = minOf(available.width, available.height * sourceAspect)
+            val halfSize = Offset(width / 2f, width / sourceAspect / 2f)
+            Rect(available.center - halfSize, available.center + halfSize)
+        } else available
+        val target = tile?.translate(-host.topLeft) ?: Rect(
+            center = source.center,
+            radius = minOf(source.width, source.height) * 0.24f,
+        )
+        val path = Path()
+        onDrawBehind {
+            val p = progress().coerceIn(0f, 1f)
+            if (p >= 1f) return@onDrawBehind
+            val alpha = if (tile == null) (1f - p / 0.82f).coerceIn(0f, 1f) else 1f
+            val rect = MorphMotion.bounds(source, target, p)
+            val radius = origin.cornerRadius.toPx() * (1f - p) + 14.dp.toPx() * p
+            path.reset()
+            path.addRoundRect(RoundRect(rect, CornerRadius(radius)))
+            val intrinsic = painter.intrinsicSize
+            val imageSize = if (intrinsic.isSpecified && intrinsic.width > 0f && intrinsic.height > 0f &&
+                intrinsic.width.isFinite() && intrinsic.height.isFinite()
+            ) {
+                val scale = ContentScale.Crop.computeScaleFactor(intrinsic, rect.size)
+                Size(intrinsic.width * scale.scaleX, intrinsic.height * scale.scaleY)
+            } else rect.size
+            rotate(origin.rotation * (1f - p), rect.center) {
+                clipPath(path) {
+                    drawRect(Color.Black, rect.topLeft, rect.size, alpha = alpha)
+                    translate(rect.center.x - imageSize.width / 2f, rect.center.y - imageSize.height / 2f) {
+                        with(painter) { draw(imageSize, alpha = alpha) }
+                    }
+                }
+            }
+        }
+    })
 }
 
 @Composable
@@ -919,6 +837,11 @@ private fun KeepixMemoryGridPhoto(
     placementAnimationKey: Long,
     placementAnimationsEnabled: Boolean,
     openSuppressedUntilMillis: Long,
+    transitionProgress: () -> Float,
+    transitionViewport: Rect,
+    transitionCenter: Offset,
+    isTransitionHero: Boolean,
+    onPositioned: ((Rect) -> Unit)?,
     modifier: Modifier,
     onOpen: (PhotoEntity) -> Unit,
     onDelete: (PhotoEntity) -> Unit,
@@ -958,6 +881,7 @@ private fun KeepixMemoryGridPhoto(
         modifier = modifier
             .onGloballyPositioned { coordinates ->
                 val next = coordinates.positionInRoot()
+                onPositioned?.invoke(Rect(next, Size(coordinates.size.width.toFloat(), coordinates.size.height.toFloat())))
                 val previous = lastPosition
                 if (previous != null && !dismissed && lastPlacementAnimationKey != placementAnimationKey) {
                     if (placementAnimationsEnabled) {
@@ -984,11 +908,22 @@ private fun KeepixMemoryGridPhoto(
                 lastPosition = next
             }
             .graphicsLayer {
-                translationX = placementX.value
-                translationY = animatedY + placementY.value + restoreY.value
-                alpha = animatedAlpha * restoreAlpha.value
-                scaleX = scale
-                scaleY = scale
+                val progress = transitionProgress()
+                val remaining = 1f - progress
+                val scatter = if (isTransitionHero || remaining <= 0f) Offset.Zero else {
+                    val tileCenter = (lastPosition ?: transitionCenter) + Offset(size.width / 2f, size.height / 2f)
+                    val direction = tileCenter - transitionCenter
+                    val unit = direction / direction.getDistance().coerceAtLeast(1f)
+                    Offset(unit.x * transitionViewport.width * 0.65f, unit.y * transitionViewport.height * 0.73f) * remaining
+                }
+                translationX = placementX.value + scatter.x
+                translationY = animatedY + placementY.value + restoreY.value + scatter.y
+                val transitionAlpha = if (isTransitionHero) {
+                    if (progress >= 0.96f) 1f else 0f
+                } else (progress / 0.70f).coerceIn(0f, 1f)
+                alpha = animatedAlpha * restoreAlpha.value * transitionAlpha
+                scaleX = if (isTransitionHero) scale else scale * (1f - remaining * 0.19f)
+                scaleY = scaleX
             }
             .clip(shape)
                 .morphAnchor("memory-photo:" + photo.id, image = photo.uri)
@@ -1233,68 +1168,19 @@ private fun normalizeMediaMillis(value: Long): Long {
 }
 
 @Composable
-private fun KeepixTopPill(label: String, trailing: String, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.height(38.dp).morphAnchor("date:" + label, 19.dp, icon = Icons.Rounded.CalendarMonth),
-        shape = RoundedCornerShape(999.dp),
-        color = Color.White.copy(alpha = 0.13f),
-        contentColor = Color.White,
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
-            Icon(
-                Icons.Rounded.CalendarMonth,
-                contentDescription = stringResource(R.string.photo_date_filter_title),
-                modifier = Modifier.size(17.dp),
-            )
-            Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-            Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.22f), contentColor = Color.White) {
-                Text(
-                    trailing,
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun KeepixProgressBar(progress: Float) {
-    Box(
-        modifier = Modifier
-            .width(156.dp)
-            .height(5.dp)
-            .background(Color.White.copy(alpha = 0.18f), RoundedCornerShape(999.dp)),
-    ) {
-        Box(
-            Modifier
-                .fillMaxHeight()
-                .fillMaxWidth(progress.coerceIn(0.06f, 1f))
-                .background(Color.White.copy(alpha = 0.92f), RoundedCornerShape(999.dp)),
-        )
-    }
-}
-
-@Composable
 internal fun KeepixRoundButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     contentDescription: String?,
     modifier: Modifier = Modifier,
     tint: Color = Color.White,
     enabled: Boolean = true,
+    buttonSize: Dp = 60.dp,
     onClick: () -> Unit,
 ) {
     val alpha = if (enabled) 1f else 0.42f
     Surface(
         onClick = onClick,
-        modifier = modifier.size(60.dp).morphAnchor("round:" + (contentDescription ?: icon.name), 30.dp,
+        modifier = modifier.size(buttonSize).morphAnchor("round:" + (contentDescription ?: icon.name), buttonSize / 2,
             color = Color(0xFF212121), icon = icon, tint = tint),
         enabled = enabled,
         shape = CircleShape,
@@ -1303,54 +1189,13 @@ internal fun KeepixRoundButton(
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f * alpha)),
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = contentDescription, modifier = Modifier.size(30.dp), tint = tint.copy(alpha = alpha))
+            Icon(icon, contentDescription = contentDescription, modifier = Modifier.size(buttonSize / 2), tint = tint.copy(alpha = alpha))
         }
     }
 }
 
 @Composable
-private fun KeepixBottomInfoBar(
-    photo: PhotoEntity,
-    showFolder: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val place = photo.locationName?.takeIf { it.isNotBlank() } ?: photo.folderName.ifBlank { stringResource(R.string.video_local_album) }
-    val clickModifier = if (showFolder) Modifier.clickable(onClick = onClick) else Modifier
-    Surface(
-        modifier = modifier.height(66.dp).morphAnchor("photo-folder:" + photo.id, 33.dp,
-            color = Color(0xFF151515), icon = Icons.Rounded.Folder).then(clickModifier),
-        shape = RoundedCornerShape(999.dp),
-        color = Color(0xFF151515).copy(alpha = 0.82f),
-        contentColor = Color.White,
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 22.dp),
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Text(
-                keepixRelativeDateLabel(photo.dateTaken),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Black,
-                color = Color.White,
-                maxLines = 1,
-            )
-            if (showFolder) {
-                Text(
-                    place,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = Color.White.copy(alpha = 0.68f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun keepixRelativeDateLabel(timeMillis: Long): String {
+internal fun keepixRelativeDateLabel(timeMillis: Long): String {
     if (timeMillis <= 0L) return stringResource(R.string.value_unknown)
     val days = ((System.currentTimeMillis() - timeMillis).coerceAtLeast(0L) / 86_400_000L).toInt()
     return when {

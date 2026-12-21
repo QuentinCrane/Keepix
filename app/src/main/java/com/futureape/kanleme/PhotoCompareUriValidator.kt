@@ -22,6 +22,7 @@ internal object PhotoCompareUriValidator {
 
             Intent.ACTION_SEND_MULTIPLE -> runCatching {
                 IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+                    .filterIsInstance<Uri>()
             }.getOrDefault(emptyList())
 
             else -> emptyList()

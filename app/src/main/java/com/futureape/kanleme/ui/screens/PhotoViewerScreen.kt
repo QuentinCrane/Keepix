@@ -1,52 +1,49 @@
 package com.futureape.kanleme.ui.screens
 
 import android.net.Uri
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,332 +51,307 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
-import com.futureape.kanleme.data.local.PhotoEntity
-import com.futureape.kanleme.data.repository.SwipeAction
-import com.futureape.kanleme.R
-import com.futureape.kanleme.ui.util.formatSize
-import com.futureape.kanleme.ui.util.MotionPhotoPlaybackSource
-import com.futureape.kanleme.ui.util.photoImageRequest
-import com.futureape.kanleme.ui.util.photoContentUri
-import com.futureape.kanleme.ui.components.LongImageViewer
-import com.futureape.kanleme.ui.components.isLongImageCandidate
-import com.futureape.kanleme.ui.util.resolveMotionPhotoPlaybackSource
-import com.futureape.kanleme.ui.util.photoMediaKindLabel
-import com.futureape.kanleme.ui.util.openPhotoInSystemGallery
-import com.futureape.kanleme.ui.components.MorphPanel
-import com.futureape.kanleme.ui.components.LocalMorphOwner
-import com.futureape.kanleme.ui.components.LocalMorphRegistry
-import com.futureape.kanleme.ui.components.morphAnchor
-import com.futureape.kanleme.ui.components.LocalMovingMorphPhoto
-import com.futureape.kanleme.ui.components.MorphPhoto
-import com.futureape.kanleme.ui.util.shareMedia
-import com.futureape.kanleme.ui.viewmodel.KanlemeViewModel
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import coil3.compose.AsyncImage
+import com.futureape.kanleme.R
+import com.futureape.kanleme.data.local.PhotoEntity
+import com.futureape.kanleme.data.repository.SwipeAction
+import com.futureape.kanleme.ui.components.LocalMorphAnimationsEnabled
+import com.futureape.kanleme.ui.components.LocalMorphOwner
+import com.futureape.kanleme.ui.components.LocalMorphRegistry
+import com.futureape.kanleme.ui.components.LocalMovingMorphPhoto
+import com.futureape.kanleme.ui.components.LongImageViewer
+import com.futureape.kanleme.ui.components.MorphPanel
+import com.futureape.kanleme.ui.components.MorphPhoto
+import com.futureape.kanleme.ui.components.isLongImageCandidate
+import com.futureape.kanleme.ui.navigation.Destinations
+import com.futureape.kanleme.ui.util.MotionPhotoPlaybackSource
+import com.futureape.kanleme.ui.util.openPhotoInSystemGallery
+import com.futureape.kanleme.ui.util.photoContentUri
+import com.futureape.kanleme.ui.util.photoImageRequest
+import com.futureape.kanleme.ui.util.resolveMotionPhotoPlaybackSource
+import com.futureape.kanleme.ui.util.shareMedia
+import com.futureape.kanleme.ui.viewmodel.KanlemeViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import java.text.DateFormat
-import java.util.Date
-import java.util.Locale
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
+private data class ViewerPhotoLookup(val photo: PhotoEntity?)
+
 @Composable
 fun PhotoViewerScreen(
     viewModel: KanlemeViewModel,
     initialPhotoId: Long,
     onBack: () -> Unit,
+    source: String? = null,
+    similarGroupId: String? = null,
 ) {
-    val timelinePhotos by viewModel.timelinePhotos.collectAsStateWithLifecycle()
-    val cleaningDeck by viewModel.photoDeck.collectAsStateWithLifecycle()
-    val dayMemoryPhotos by viewModel.photoDayMemoryWindow.collectAsStateWithLifecycle()
-    val cleanedHistoryPhotos by viewModel.cleanedPhotoHistory.collectAsStateWithLifecycle()
-    val favoritePhotos by viewModel.favoritePhotos.collectAsStateWithLifecycle()
-    val todayInHistoryPhotos by viewModel.todayInHistoryPhotos.collectAsStateWithLifecycle()
-    val recentPhotos by viewModel.recentPhotos.collectAsStateWithLifecycle()
-    val folders by viewModel.photoFolders.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    var showMoveSheet by remember { mutableStateOf(false) }
-    var showExifSheet by remember { mutableStateOf(false) }
-
-    val photos = remember(
-        cleaningDeck,
-        dayMemoryPhotos,
-        cleanedHistoryPhotos,
-        favoritePhotos,
-        todayInHistoryPhotos,
-        recentPhotos,
-        timelinePhotos,
-        initialPhotoId,
-    ) {
-        val sources = listOf(
-            cleaningDeck,
-            dayMemoryPhotos,
-            cleanedHistoryPhotos,
-            favoritePhotos,
-            todayInHistoryPhotos,
-            recentPhotos,
-            timelinePhotos,
-        )
-        sources.firstOrNull { candidates -> candidates.any { it.id == initialPhotoId } }
-            ?: sources.firstOrNull { it.isNotEmpty() }
-            ?: emptyList()
+    val lookup by remember(viewModel, initialPhotoId) {
+        viewModel.observeViewablePhoto(initialPhotoId).map(::ViewerPhotoLookup)
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val contextPhotos by remember(viewModel, source, similarGroupId, initialPhotoId) {
+        when (source) {
+            Destinations.PHOTO -> combine(viewModel.photoDeck, viewModel.photoDayMemoryWindow) { deck, memory ->
+                if (deck.any { it.id == initialPhotoId }) deck else memory
+            }
+            Destinations.TIMELINE -> viewModel.timelinePhotos
+            Destinations.PHOTO_HISTORY -> viewModel.cleanedPhotoHistory
+            Destinations.TODAY -> viewModel.todayInHistoryPhotos
+            Destinations.SIMILAR -> similarGroupId?.let { viewModel.similarGroupPhotos(it) } ?: flowOf(emptyList())
+            else -> flowOf(emptyList())
+        }
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val selected = lookup?.photo
+    val photos = remember(selected, contextPhotos) { photoViewerPages(selected, contextPhotos) }
+    var movingPhoto by remember { mutableStateOf<PhotoEntity?>(null) }
+    var moveVisible by remember { mutableStateOf(false) }
+    var removalRequested by remember(initialPhotoId) { mutableStateOf(false) }
+    LaunchedEffect(lookup, removalRequested) {
+        if (removalRequested && lookup != null && selected == null) onBack()
     }
 
     if (photos.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(stringResource(R.string.photo_viewer_empty))
-        }
+        PhotoViewerUnavailable(loading = lookup == null, onBack = onBack)
         return
     }
 
-    val startIndex = remember(photos, initialPhotoId) {
-        photos.indexOfFirst { it.id == initialPhotoId }.takeIf { it >= 0 } ?: 0
-    }
-    val pagerState = rememberPagerState(initialPage = startIndex) { photos.size }
-    LaunchedEffect(initialPhotoId, photos.size, startIndex) {
-        if (photos.isNotEmpty()) pagerState.scrollToPage(startIndex.coerceIn(0, photos.lastIndex))
-    }
-    val currentPhoto = photos.getOrNull(pagerState.currentPage.coerceIn(0, photos.lastIndex))
-
-    var zoomedPhotoId by remember { mutableStateOf<Long?>(null) }
-    val morphRegistry = LocalMorphRegistry.current
-    val morphOwner = LocalMorphOwner.current
-    val morphSource = morphRegistry?.originFor(morphOwner)?.photo
-    val returnOriginAvailable = currentPhoto?.id == initialPhotoId && zoomedPhotoId == null
-    DisposableEffect(morphRegistry, morphOwner, returnOriginAvailable) {
-        morphRegistry?.setReturnOriginAvailable(morphOwner, returnOriginAvailable)
-        onDispose { morphRegistry?.setReturnOriginAvailable(morphOwner, true) }
-    }
-    LaunchedEffect(pagerState.currentPage) { zoomedPhotoId = null }
-    LaunchedEffect(currentPhoto?.id) {
-        if (currentPhoto == null) {
-            showExifSheet = false
-            showMoveSheet = false
-            zoomedPhotoId = null
-        }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black),
-    ) {
-        HorizontalPager(
-            state = pagerState,
-            contentPadding = PaddingValues(horizontal = 0.dp),
-            userScrollEnabled = zoomedPhotoId == null,
-            modifier = Modifier.fillMaxSize(),
-        ) { page ->
-            val photo = photos[page]
-            val onZoomChanged: (Boolean) -> Unit = { isZoomed ->
-                if (page == pagerState.currentPage) {
-                    zoomedPhotoId = if (isZoomed) photo.id else null
-                }
+    val context = LocalContext.current
+    val galleryScope = rememberCoroutineScope()
+    var galleryLaunch by remember { mutableStateOf<Job?>(null) }
+    PhotoViewerContent(
+        photos = photos,
+        initialPhotoId = initialPhotoId,
+        onBack = onBack,
+        onFavorite = { viewModel.onPhotoAction(it, SwipeAction.Favorite) },
+        onShare = { shareMedia(context, photoContentUri(it), it.mimeType.ifBlank { "image/*" }, it.displayName) },
+        onMove = {
+            movingPhoto = it
+            moveVisible = true
+        },
+        onDelete = {
+            removalRequested = it.id == initialPhotoId
+            viewModel.onPhotoAction(it, SwipeAction.Delete)
+        },
+        onGallery = { photo ->
+            if (galleryLaunch?.isActive != true) {
+                galleryLaunch = galleryScope.launch { openPhotoInSystemGallery(context, photo) }
             }
-            ZoomableViewerPhoto(
-                photo = photo,
-                modifier = Modifier.fillMaxSize(),
-                morphSource = morphSource?.takeIf { it.photoId == photo.id },
-                onZoomChanged = onZoomChanged,
-            )
-        }
+        },
+    )
 
-        currentPhoto?.let { photo ->
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .padding(top = 34.dp, start = 10.dp, end = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = stringResource(R.string.a11y_back), tint = Color.White, modifier = Modifier.size(34.dp))
-                }
-                Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                    Text(
-                        text = formatViewerDateTime(photo.dateTaken),
-                        color = Color.White,
-                        style = MaterialTheme.typography.headlineSmall,
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = photo.displayName + "  ·  " + photo.folderName,
-                        color = Color.White.copy(alpha = 0.72f),
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                    )
-                }
-                IconButton(onClick = { shareMedia(context, Uri.parse(photo.uri), photo.mimeType, photo.displayName) }) {
-                    Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.a11y_share), tint = Color.White, modifier = Modifier.size(30.dp))
-                }
-            }
-
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(start = 16.dp, end = 16.dp, bottom = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    ViewerAction(icon = Icons.Rounded.FavoriteBorder, label = stringResource(R.string.viewer_action_favorite), modifier = Modifier.weight(1f)) { viewModel.onPhotoAction(photo, SwipeAction.Favorite) }
-                    ViewerAction(icon = Icons.Rounded.Folder, label = stringResource(R.string.viewer_action_move), modifier = Modifier.weight(1f)) { showMoveSheet = true }
-                    ViewerAction(icon = Icons.Rounded.Delete, label = stringResource(R.string.viewer_action_pending_delete), modifier = Modifier.weight(1f)) { viewModel.onPhotoAction(photo, SwipeAction.Delete) }
-                    ViewerAction(icon = Icons.Rounded.Info, label = stringResource(R.string.viewer_action_exif), modifier = Modifier.weight(1f)) { showExifSheet = true }
-                    ViewerAction(icon = Icons.Rounded.PhotoLibrary, label = stringResource(R.string.gallery_chooser_title), modifier = Modifier.weight(1f)) { openPhotoInSystemGallery(context, photo) }
-                }
-            }
-        }
-    }
-
-    currentPhoto?.let { photo ->
-        PhotoExifSheet(
-            photo = photo,
-            visible = showExifSheet,
-            onDismiss = { showExifSheet = false },
-        )
-    }
-
-    currentPhoto?.let { photo ->
+    movingPhoto?.let { photo ->
+        val folders by viewModel.photoFolders.collectAsStateWithLifecycle(initialValue = emptyList())
         MoveFolderSheet(
             currentPhoto = photo,
-            visible = showMoveSheet,
+            visible = moveVisible,
             knownFolders = folders,
-            onDismiss = { showMoveSheet = false },
+            onDismiss = { moveVisible = false },
+            onClosed = { movingPhoto = null },
             onMove = { path ->
                 viewModel.movePhotoToFolder(photo, path)
-                showMoveSheet = false
+                moveVisible = false
             },
         )
     }
 }
 
+internal fun photoViewerPages(selected: PhotoEntity?, contextPhotos: List<PhotoEntity>): List<PhotoEntity> {
+    if (selected == null) return emptyList()
+    val position = contextPhotos.indexOfFirst { it.id == selected.id }
+    if (position < 0) return listOf(selected)
+    if (contextPhotos[position] == selected) return contextPhotos
+    return contextPhotos.toMutableList().apply { set(position, selected) }
+}
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PhotoExifSheet(photo: PhotoEntity, visible: Boolean, onDismiss: () -> Unit) {
-    MorphPanel(visible = visible, background = MaterialTheme.colorScheme.surface, onDismiss = onDismiss,
-        alignment = Alignment.BottomCenter, modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 22.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(stringResource(R.string.exif_title), style = MaterialTheme.typography.headlineSmall)
-            ExifLine(stringResource(R.string.exif_filename), photo.displayName)
-            ExifLine(stringResource(R.string.exif_album), photo.folderName)
-            ExifLine(stringResource(R.string.exif_path), viewerPhotoDisplayPath(photo))
-            ExifLine(stringResource(R.string.exif_content_uri), photo.uri)
-            ExifLine(stringResource(R.string.exif_type), photoMediaKindLabel(photo))
-            ExifLine(stringResource(R.string.exif_dimensions), photo.width.toString() + " x " + photo.height.toString())
-            ExifLine(stringResource(R.string.exif_size), formatSize(photo.size))
-            ExifLine(stringResource(R.string.exif_device), listOfNotNull(photo.exifMake, photo.exifModel).joinToString(" "))
-            ExifLine(stringResource(R.string.exif_lens), photo.exifLensModel.orEmpty())
-            ExifLine(stringResource(R.string.exif_focal_length), photo.exifFocalLength.orEmpty())
-            ExifLine(stringResource(R.string.exif_aperture), photo.exifAperture.orEmpty())
-            ExifLine(stringResource(R.string.exif_iso), photo.exifIso.orEmpty())
-            ExifLine(stringResource(R.string.exif_shutter), photo.exifExposureTime.orEmpty())
-            Spacer(Modifier.height(12.dp))
+private fun PhotoViewerUnavailable(loading: Boolean, onBack: () -> Unit) {
+    Box(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
+        ViewerBackButton(onBack, Modifier.align(Alignment.TopStart).padding(6.dp))
+        if (loading) {
+            CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp), color = Color.White, strokeWidth = 2.dp)
+        } else {
+            Text(
+                stringResource(R.string.viewer_photo_unavailable),
+                color = Color.White,
+                modifier = Modifier.align(Alignment.Center).padding(24.dp),
+            )
         }
     }
 }
 
 @Composable
-private fun ExifLine(label: String, value: String) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(0.28f))
-        Text(value.ifBlank { stringResource(R.string.value_unknown) }, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(0.72f))
-    }
-}
-
-private fun viewerPhotoDisplayPath(photo: PhotoEntity): String {
-    val basePath = photo.relativePath
-        ?.replace('\\', '/')
-        ?.trim()
-        ?.trim('/')
-        ?.takeIf { it.isNotBlank() }
-        ?: photo.folderPath
-            .replace('\\', '/')
-            .trim()
-            .trim('/')
-            .takeIf { it.isNotBlank() }
-    return listOfNotNull(basePath, photo.displayName.takeIf { it.isNotBlank() }).joinToString("/")
-}
-
-private fun formatViewerDateTime(timeMillis: Long): String {
-    if (timeMillis <= 0L) return ""
-    return DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, Locale.getDefault()).format(Date(timeMillis))
-}
-
-@Composable
-private fun ViewerAction(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
+internal fun PhotoViewerContent(
+    photos: List<PhotoEntity>,
+    initialPhotoId: Long,
+    onBack: () -> Unit,
+    onFavorite: (PhotoEntity) -> Unit,
+    onShare: (PhotoEntity) -> Unit,
+    onMove: (PhotoEntity) -> Unit,
+    onDelete: (PhotoEntity) -> Unit,
+    onGallery: (PhotoEntity) -> Unit,
 ) {
-    Column(
-        modifier = modifier.morphAnchor("viewer:" + label, 24.dp, icon = icon).clickable(onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(7.dp),
-    ) {
-        Box(
-            modifier = Modifier.size(46.dp).background(Color.Transparent, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(31.dp))
+    val startIndex = remember(initialPhotoId, photos) { photos.indexOfFirst { it.id == initialPhotoId }.coerceAtLeast(0) }
+    val pager = rememberPagerState(initialPage = startIndex) { photos.size }
+    val visibleId by remember(pager) {
+        derivedStateOf {
+            pager.layoutInfo.visiblePagesInfo.firstOrNull { it.index == pager.currentPage }?.key as? Long
         }
-        Text(
-            label,
-            style = MaterialTheme.typography.labelLarge,
-            color = Color.White.copy(alpha = 0.78f),
-            maxLines = 2,
-        )
     }
+    val currentPhoto = photos.getOrNull(pager.currentPage)?.takeIf { visibleId == null || it.id == visibleId }
+        ?: photos.firstOrNull { it.id == visibleId }
+    val toolbarPhoto = currentPhoto ?: photos[startIndex]
+    val actionsEnabled = currentPhoto != null && !pager.isScrollInProgress
+
+    var chromeVisible by rememberSaveable(initialPhotoId) { mutableStateOf(true) }
+    var detailsPhoto by remember { mutableStateOf<PhotoEntity?>(null) }
+    var zoomedPhotoId by remember { mutableStateOf<Long?>(null) }
+    var headerHeight by remember { mutableIntStateOf(0) }
+    var toolbarHeight by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val headerInset = if (chromeVisible) with(density) { headerHeight.toDp() } else 0.dp
+    val toolbarInset = if (chromeVisible) with(density) { toolbarHeight.toDp() } else 0.dp
+    val animations = LocalMorphAnimationsEnabled.current
+    val registry = LocalMorphRegistry.current
+    val owner = LocalMorphOwner.current
+    val morphSource = registry?.originFor(owner)?.photo
+    val returnOriginAvailable = currentPhoto?.id == initialPhotoId && zoomedPhotoId == null
+    DisposableEffect(registry, owner, returnOriginAvailable) {
+        registry?.setReturnOriginAvailable(owner, returnOriginAvailable)
+        onDispose { registry?.setReturnOriginAvailable(owner, true) }
+    }
+    LaunchedEffect(currentPhoto?.id) {
+        if (zoomedPhotoId != currentPhoto?.id) zoomedPhotoId = null
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
+        HorizontalPager(
+            state = pager,
+            key = { photos[it].id },
+            userScrollEnabled = photos.size > 1 && zoomedPhotoId == null,
+            modifier = Modifier.fillMaxSize().clipToBounds(),
+        ) { page ->
+            val photo = photos[page]
+            ZoomableViewerPhoto(
+                photo = photo,
+                modifier = Modifier.fillMaxSize(),
+                morphSource = morphSource?.takeIf { it.photoId == photo.id },
+                showControls = chromeVisible,
+                headerInset = headerInset,
+                toolbarInset = toolbarInset,
+                onPhotoTap = { chromeVisible = !chromeVisible },
+                onZoomChanged = { zoomed ->
+                    if (page == pager.currentPage) zoomedPhotoId = photo.id.takeIf { zoomed }
+                },
+            )
+        }
+
+        androidx.compose.animation.AnimatedVisibility(
+            visible = chromeVisible,
+            modifier = Modifier.align(Alignment.TopCenter),
+            enter = viewerChromeEnter(animations, Alignment.Top),
+            exit = viewerChromeExit(animations, Alignment.Top),
+        ) {
+            PhotoViewerHeader(
+                photo = toolbarPhoto,
+                position = pager.currentPage.coerceIn(0, photos.lastIndex) + 1,
+                total = photos.size,
+                actionsEnabled = actionsEnabled,
+                onBack = onBack,
+                onMove = { currentPhoto?.let(onMove) },
+                onDelete = { currentPhoto?.let(onDelete) },
+                modifier = Modifier.onSizeChanged { headerHeight = it.height },
+            )
+        }
+
+        androidx.compose.animation.AnimatedVisibility(
+            visible = chromeVisible,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = viewerChromeEnter(animations, Alignment.Bottom),
+            exit = viewerChromeExit(animations, Alignment.Bottom),
+        ) {
+            PhotoViewerToolbar(
+                photo = toolbarPhoto,
+                enabled = actionsEnabled,
+                onFavorite = { currentPhoto?.let(onFavorite) },
+                onShare = { currentPhoto?.let(onShare) },
+                onDetails = { detailsPhoto = currentPhoto },
+                onGallery = { currentPhoto?.let(onGallery) },
+                modifier = Modifier.onSizeChanged { toolbarHeight = it.height },
+            )
+        }
+    }
+
+    detailsPhoto?.let { PhotoViewerDetails(it, onDismiss = { detailsPhoto = null }) }
 }
+
+private fun viewerChromeEnter(animated: Boolean, edge: Alignment.Vertical): EnterTransition =
+    if (animated) fadeIn(tween(180)) + slideInVertically(tween(210)) { if (edge == Alignment.Top) -it / 3 else it / 3 }
+    else EnterTransition.None
+
+private fun viewerChromeExit(animated: Boolean, edge: Alignment.Vertical): ExitTransition =
+    if (animated) fadeOut(tween(150)) + slideOutVertically(tween(180)) { if (edge == Alignment.Top) -it / 3 else it / 3 }
+    else ExitTransition.None
 
 @Composable
 private fun ZoomableViewerPhoto(
     photo: PhotoEntity,
     modifier: Modifier = Modifier,
     morphSource: MorphPhoto?,
+    showControls: Boolean,
+    headerInset: Dp,
+    toolbarInset: Dp,
+    onPhotoTap: () -> Unit,
     onZoomChanged: (Boolean) -> Unit,
 ) {
     var scale by remember(photo.id) { mutableStateOf(1f) }
     var offset by remember(photo.id) { mutableStateOf(Offset.Zero) }
     var containerSize by remember(photo.id) { mutableStateOf(IntSize.Zero) }
+    var decodedSize by remember(photo.id, photo.uri) { mutableStateOf(IntSize(photo.width, photo.height)) }
+    var loading by remember(photo.id, photo.uri) { mutableStateOf(true) }
+    var failed by remember(photo.id, photo.uri) { mutableStateOf(false) }
+    var attempt by remember(photo.id, photo.uri) { mutableIntStateOf(0) }
+    var zoomAnimation by remember(photo.id) { mutableStateOf<Job?>(null) }
     var motionSource by remember(photo.id) { mutableStateOf<MotionPhotoPlaybackSource.Ready?>(null) }
     var motionLoading by remember(photo.id) { mutableStateOf(false) }
     var motionError by remember(photo.id) { mutableStateOf<String?>(null) }
@@ -387,6 +359,9 @@ private fun ZoomableViewerPhoto(
     var longPreviewZoomed by remember(photo.id, photo.uri) { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val tap by rememberUpdatedState(onPhotoTap)
+    val animations = LocalMorphAnimationsEnabled.current
+    val toggleControlsLabel = stringResource(if (showControls) R.string.viewer_hide_controls else R.string.viewer_show_controls)
     val movingPhoto = LocalMovingMorphPhoto.current?.takeIf { it.photoId == photo.id }
     val canPlayMotion = (photo.isMotionPhoto || photo.motionPhotoNeedsDetection || photo.isSeparateVideo || !photo.motionVideoUri.isNullOrBlank()) && !photo.isGif
     val useLongPreview = !longPreviewFailed && !photo.isGif &&
@@ -407,12 +382,45 @@ private fun ZoomableViewerPhoto(
 
     fun clampOffset(value: Offset, targetScale: Float): Offset {
         if (targetScale <= 1.01f || containerSize.width <= 0 || containerSize.height <= 0) return Offset.Zero
-        val maxX = containerSize.width * (targetScale - 1f) / 2f
-        val maxY = containerSize.height * (targetScale - 1f) / 2f
+        val width = decodedSize.width.takeIf { it > 0 } ?: containerSize.width
+        val height = decodedSize.height.takeIf { it > 0 } ?: containerSize.height
+        val fit = minOf(containerSize.width.toFloat() / width, containerSize.height.toFloat() / height)
+        val maxX = (width * fit * targetScale - containerSize.width).coerceAtLeast(0f) / 2f
+        val maxY = (height * fit * targetScale - containerSize.height).coerceAtLeast(0f) / 2f
         return Offset(
             x = value.x.coerceIn(-maxX, maxX),
             y = value.y.coerceIn(-maxY, maxY),
         )
+    }
+
+    fun offsetAt(targetScale: Float, anchor: Offset, pan: Offset = Offset.Zero): Offset {
+        val center = Offset(containerSize.width / 2f, containerSize.height / 2f)
+        val pivot = if (anchor.isSpecified) anchor - center else Offset.Zero
+        val ratio = targetScale / scale
+        return clampOffset((offset - pivot) * ratio + pivot + pan, targetScale)
+    }
+
+    fun doubleTap(anchor: Offset) {
+        zoomAnimation?.cancel()
+        val target = if (scale > 1.01f) 1f else 2.5f
+        val targetOffset = offsetAt(target, anchor)
+        if (!animations) {
+            scale = target
+            offset = targetOffset
+            return
+        }
+        val startScale = scale
+        val startOffset = offset
+        zoomAnimation = scope.launch {
+            animate(0f, 1f, animationSpec = tween(210)) { fraction, _ ->
+                scale = startScale + (target - startScale) * fraction
+                offset = clampOffset(startOffset + (targetOffset - startOffset) * fraction, scale)
+            }
+        }
+    }
+
+    LaunchedEffect(containerSize, decodedSize) {
+        offset = clampOffset(offset, scale)
     }
 
     LaunchedEffect(scale, motionSource, useLongPreview) {
@@ -424,38 +432,41 @@ private fun ZoomableViewerPhoto(
     Box(
         modifier = modifier
             .onSizeChanged { containerSize = it }
-            .pointerInput(photo.id, motionSource, useLongPreview) {
+            .semantics {
+                if (motionSource == null) onClick(label = toggleControlsLabel) {
+                    tap()
+                    true
+                }
+            }
+            .pointerInput(photo.id, motionSource, useLongPreview, canPlayMotion, animations) {
                 if (motionSource == null && !useLongPreview) {
                     detectTapGestures(
-                        onLongPress = { playMotion() },
-                        onDoubleTap = {
-                            if (scale > 1.01f) {
-                                scale = 1f
-                                offset = Offset.Zero
-                            } else {
-                                scale = 2.5f
-                                offset = Offset.Zero
-                            }
-                        },
+                        onTap = { tap() },
+                        onLongPress = if (canPlayMotion) ({ playMotion() }) else null,
+                        onDoubleTap = { doubleTap(it) },
                     )
                 }
             }
-            .pointerInput(photo.id, containerSize, motionSource, useLongPreview) {
+            .pointerInput(photo.id, motionSource, useLongPreview) {
                 if (motionSource == null && !useLongPreview) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
+                        var dragging = false
+                        var pendingPan = Offset.Zero
                         do {
                             val event = awaitPointerEvent()
-                            val pressedPointers = event.changes.count { it.pressed }
-                            val shouldHandleInImage = pressedPointers > 1 || scale > 1.01f
-                            if (shouldHandleInImage) {
-                                val zoomChange = event.calculateZoom()
-                                val panChange = event.calculatePan()
-                                val nextScale = (scale * zoomChange).coerceIn(1f, 5f)
-                                val nextOffset = if (nextScale <= 1.01f) Offset.Zero else clampOffset(offset + panChange, nextScale)
-                                scale = nextScale
-                                offset = nextOffset
-                                event.changes.forEach { it.consume() }
+                            val pinch = event.changes.count { it.pressed } > 1
+                            if (pinch || scale > 1.01f || dragging) {
+                                val pan = event.calculatePan()
+                                if (!dragging) pendingPan += pan
+                                dragging = dragging || pinch || pendingPan.getDistance() > viewConfiguration.touchSlop
+                                if (dragging && event.changes.any { it.positionChanged() }) {
+                                    zoomAnimation?.cancel()
+                                    val next = (scale * event.calculateZoom()).coerceIn(1f, 5f)
+                                    offset = offsetAt(next, event.calculateCentroid(useCurrent = false), pan)
+                                    scale = next
+                                    event.changes.filter { it.positionChanged() }.forEach { it.consume() }
+                                }
                             }
                         } while (event.changes.any { it.pressed })
                     }
@@ -468,6 +479,7 @@ private fun ZoomableViewerPhoto(
             MotionPhotoVideoPlayer(
                 uri = motion.uri,
                 modifier = Modifier.fillMaxSize(),
+                headerInset = headerInset,
                 onClose = { motionSource = null },
             )
         } else {
@@ -477,37 +489,62 @@ private fun ZoomableViewerPhoto(
                     description = photo.displayName,
                     modifier = Modifier.fillMaxSize(),
                     mimeType = photo.mimeType,
-                    bottomInset = if (canPlayMotion) 175.dp else 110.dp,
+                    topInset = 0.dp,
+                    bottomInset = 0.dp,
                     onHorizontalPanChanged = { zoomed ->
                         longPreviewZoomed = zoomed
                         onZoomChanged(zoomed)
                     },
                     onLongPress = ::playMotion,
+                    onTap = { tap() },
                     fallback = { LaunchedEffect(photo.id) { longPreviewFailed = true } },
                 )
             } else {
-                AsyncImage(
-                    model = photoImageRequest(context, photo, "viewer_photo", 1440, 1920),
-                    contentDescription = photo.displayName,
-                    placeholder = morphSource?.painter,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
+                val request = remember(context, photo) { photoImageRequest(context, photo, "viewer_photo", 1440, 1920) }
+                key(attempt) {
+                    AsyncImage(
+                        model = request,
+                        contentDescription = photo.displayName,
+                        placeholder = morphSource?.painter,
+                        onLoading = {
+                            loading = true
+                            failed = false
+                        },
+                        onSuccess = { state ->
+                            loading = false
+                            failed = false
+                            decodedSize = IntSize(state.result.image.width, state.result.image.height)
+                        },
+                        onError = {
+                            loading = false
+                            failed = true
+                        },
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
                             alpha = if (movingPhoto?.isMoving?.invoke() == true) 0f else 1f
                             scaleX = scale
                             scaleY = scale
                             translationX = offset.x
                             translationY = offset.y
                         },
-                    contentScale = ContentScale.Fit,
-                )
+                        contentScale = ContentScale.Fit,
+                    )
+                }
+                if (loading && morphSource?.painter == null) {
+                    CircularProgressIndicator(Modifier.size(28.dp), color = Color.White, strokeWidth = 2.dp)
+                }
+                if (failed) {
+                    Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(stringResource(R.string.viewer_photo_unavailable), color = Color.White)
+                        TextButton(onClick = { attempt += 1 }) { Text(stringResource(R.string.viewer_retry_photo)) }
+                    }
+                }
             }
 
-            if (canPlayMotion && scale <= 1.01f && (!useLongPreview || !longPreviewZoomed)) {
+            if (showControls && canPlayMotion && scale <= 1.01f && (!useLongPreview || !longPreviewZoomed)) {
                 Surface(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 106.dp, start = 18.dp, end = 18.dp),
+                        .padding(bottom = toolbarInset + 12.dp, start = 18.dp, end = 18.dp),
                     shape = RoundedCornerShape(999.dp),
                     color = Color.Black.copy(alpha = 0.78f),
                     contentColor = Color.White,
@@ -538,7 +575,7 @@ private fun ZoomableViewerPhoto(
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 98.dp, start = 18.dp, end = 18.dp),
+                        .padding(top = headerInset + 12.dp, start = 18.dp, end = 18.dp),
                     shape = RoundedCornerShape(22.dp),
                     color = Color.Black.copy(alpha = 0.78f),
                     contentColor = Color.White,
@@ -561,13 +598,14 @@ private fun ZoomableViewerPhoto(
 private fun MotionPhotoVideoPlayer(
     uri: Uri,
     modifier: Modifier = Modifier,
+    headerInset: Dp,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val player = remember(uri) {
         ExoPlayer.Builder(context).build().apply {
             repeatMode = Player.REPEAT_MODE_OFF
-            playWhenReady = true
             setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -582,14 +620,23 @@ private fun MotionPhotoVideoPlayer(
         }
     }
     val currentOnClose by rememberUpdatedState(onClose)
-    DisposableEffect(player) {
+    DisposableEffect(player, lifecycle) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) currentOnClose()
             }
         }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> player.play()
+                Lifecycle.Event.ON_PAUSE -> player.pause()
+                else -> Unit
+            }
+        }
         player.addListener(listener)
+        lifecycle.addObserver(observer)
         onDispose {
+            lifecycle.removeObserver(observer)
             player.removeListener(listener)
             player.release()
         }
@@ -610,8 +657,8 @@ private fun MotionPhotoVideoPlayer(
             onClick = onClose,
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 92.dp, end = 18.dp)
-                .size(42.dp),
+                .padding(top = headerInset + 8.dp, end = 12.dp)
+                .size(48.dp),
         ) {
             Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.a11y_close_motion))
         }
@@ -625,6 +672,7 @@ private fun MoveFolderSheet(
     visible: Boolean,
     knownFolders: List<String>,
     onDismiss: () -> Unit,
+    onClosed: () -> Unit,
     onMove: (String) -> Unit,
 ) {
     val presets = listOf(
@@ -635,11 +683,13 @@ private fun MoveFolderSheet(
     val options = (presets + knownFolders).distinct().filter { it.isNotBlank() }.take(12)
     var customPath by remember(currentPhoto.id) { mutableStateOf(currentPhoto.relativePath ?: "Pictures/Kanleme/Favorites/") }
 
-    MorphPanel(visible = visible, background = MaterialTheme.colorScheme.surface, onDismiss = onDismiss,
+    MorphPanel(visible = visible, background = MaterialTheme.colorScheme.surface, onDismiss = onDismiss, onClosed = onClosed,
         alignment = Alignment.BottomCenter, modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {

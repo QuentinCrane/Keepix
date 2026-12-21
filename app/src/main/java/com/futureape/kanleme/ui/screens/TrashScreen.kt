@@ -1,6 +1,9 @@
 package com.futureape.kanleme.ui.screens
 
+import com.futureape.kanleme.ui.components.LocalMorphOwner
+import com.futureape.kanleme.ui.components.LocalMorphRegistry
 import com.futureape.kanleme.ui.components.MorphOverlay
+import com.futureape.kanleme.ui.components.MorphOrigin
 import com.futureape.kanleme.ui.components.morphAnchor
 
 import android.net.Uri
@@ -66,6 +69,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,6 +111,7 @@ import com.futureape.kanleme.ui.components.isLongImageCandidate
 import com.futureape.kanleme.ui.util.trashThumbnailImageRequest
 import com.futureape.kanleme.ui.viewmodel.KanlemeViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -214,7 +219,7 @@ fun TrashScreen(viewModel: KanlemeViewModel, onBack: () -> Unit, onToday: () -> 
             )
         }
 
-        previewItem?.let { item ->
+        visibleTrashItems.firstOrNull { it.id == previewItem?.id }?.let { item ->
             MorphOverlay(visible = previewVisible, imageDestination = true, onDismiss = { previewVisible = false },
                 onClosed = { previewItem = null }) {
             TrashPreviewOverlay(
@@ -251,7 +256,9 @@ private fun TrashGalleryHeader(
     val photoCount = items.count { it.mediaType != "video" }
     val videoCount = items.size - photoCount
     val selectedCount = if (selectedMediaType == "video") videoCount else photoCount
-    val selectedSize = items.filter { if (selectedMediaType == "video") it.mediaType == "video" else it.mediaType != "video" }.sumOf { it.size }
+    val selectedItems = items.filter { (it.mediaType == "video") == (selectedMediaType == "video") }
+    val selectedSize = selectedItems.sumOf { it.size }
+    val includesSystemTrash = selectedItems.any { it.systemTrash }
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp),
         shape = RoundedCornerShape(30.dp),
@@ -263,7 +270,13 @@ private fun TrashGalleryHeader(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        stringResource(if (selectedMediaType == "video") R.string.trash_video_safe else R.string.trash_photo_safe),
+                        stringResource(
+                            when {
+                                includesSystemTrash -> R.string.trash_retention_mixed
+                                selectedMediaType == "video" -> R.string.trash_video_safe
+                                else -> R.string.trash_photo_safe
+                            },
+                        ),
                         style = MaterialTheme.typography.labelLarge,
                         color = ProfileScreenAccent,
                         fontWeight = FontWeight.Bold,
@@ -281,7 +294,11 @@ private fun TrashGalleryHeader(
                     )
                 }
                 Surface(shape = RoundedCornerShape(999.dp), color = ProfileScreenAccent.copy(alpha = 0.16f), contentColor = ProfileScreenAccent) {
-                    Text(stringResource(R.string.trash_review_badge), modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        stringResource(if (includesSystemTrash) R.string.trash_retention_mixed_badge else R.string.trash_review_badge),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -336,11 +353,7 @@ private fun TrashGridTile(item: TrashItemEntity, onPreview: () -> Unit, onDelete
             contentColor = Color.White,
         ) {
             Text(
-                text = if (item.reviewDaysLeft() > 0) {
-                    stringResource(R.string.trash_review_days_left, item.reviewDaysLeft())
-                } else {
-                    stringResource(R.string.trash_review_due)
-                },
+                text = trashRetentionLabel(item, compact = true),
                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                 style = MaterialTheme.typography.labelSmall,
             )
@@ -497,6 +510,7 @@ private fun TrashPreviewOverlay(
 ) {
     if (items.isEmpty()) return
     val context = LocalContext.current
+    val galleryScope = rememberCoroutineScope()
     val startIndex = items.indexOfFirst { it.id == initialItem.id }.takeIf { it >= 0 } ?: 0
     val pagerState = rememberPagerState(initialPage = startIndex) { items.size }
     val currentItem = items.getOrNull(pagerState.currentPage) ?: initialItem
@@ -504,6 +518,9 @@ private fun TrashPreviewOverlay(
     LaunchedEffect(pagerState.currentPage) { horizontallyPannedItemId = null }
     var dayMemoryAnchor by remember(initialItem.id) { mutableStateOf<PhotoEntity?>(null) }
     var dayMemoryVisible by remember(initialItem.id) { mutableStateOf(false) }
+    var dayMemorySource by remember(initialItem.id) { mutableStateOf<MorphOrigin?>(null) }
+    val morphOwner = LocalMorphOwner.current
+    val morphRegistry = LocalMorphRegistry.current
 
     fun closeDayMemory() {
         dayMemoryVisible = false
@@ -618,11 +635,7 @@ private fun TrashPreviewOverlay(
                     maxLines = 2,
                 )
                 Text(
-                    text = if (currentItem.reviewDaysLeft() > 0) {
-                        stringResource(R.string.trash_review_due_on, formatDate(currentItem.reviewDueAt))
-                    } else {
-                        stringResource(R.string.trash_review_overdue)
-                    },
+                    text = trashRetentionLabel(currentItem, compact = false),
                     color = Color.White.copy(alpha = 0.62f),
                     style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1,
@@ -636,6 +649,7 @@ private fun TrashPreviewOverlay(
                         if (todayEntryMode == TodayInHistoryEntryMode.PINCH_MEMORY && currentItem.mediaType != "video") {
                             val anchor = currentItem.toMemoryPhoto()
                             dayMemoryAnchor = anchor
+                            dayMemorySource = morphRegistry?.anchors?.get("$morphOwner/trash-preview:" + currentItem.id)
                             dayMemoryVisible = true
                             onOpenDayMemory(anchor)
                         } else {
@@ -676,13 +690,17 @@ private fun TrashPreviewOverlay(
                 currentPhoto = anchor,
                 photos = dayMemoryPhotos.ifEmpty { listOf(anchor) },
                 entryProgress = 1f,
-                entryScale = 1f,
                 entryActive = false,
+                morphSource = dayMemorySource,
                 onDismiss = ::closeDayMemory,
-                onClosed = { dayMemoryAnchor = null; onClearDayMemory() },
+                onClosed = {
+                    dayMemoryAnchor = null
+                    dayMemorySource = null
+                    onClearDayMemory()
+                },
                 onOpen = { target ->
                     closeDayMemory()
-                    openPhotoInSystemGallery(context, target)
+                    galleryScope.launch { openPhotoInSystemGallery(context, target) }
                 },
                 onDelete = onDayMemoryDelete,
                 onUndo = onDayMemoryUndo,
@@ -749,12 +767,19 @@ private fun ZoomableTrashMedia(item: TrashItemEntity, modifier: Modifier = Modif
         AsyncImage(
             model = trashImageRequest(context, item, "trash_preview", 1440, 1920),
             contentDescription = item.displayName,
-            modifier = Modifier.fillMaxSize().graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationX = offset.x
-                translationY = offset.y
-            },
+            modifier = Modifier.fillMaxSize()
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = offset.x
+                    translationY = offset.y
+                }
+                .morphAnchor(
+                    id = "trash-preview:" + item.id,
+                    cornerRadius = 0.dp,
+                    image = item.uri,
+                    imageAspectRatio = item.width.toFloat() / item.height.coerceAtLeast(1),
+                ),
             contentScale = ContentScale.Fit,
         )
     }
@@ -775,7 +800,7 @@ private fun TrashItemEntity.toMemoryPhoto(): PhotoEntity = PhotoEntity(
     displayName = displayName,
     size = size,
     dateTaken = dateTaken,
-    dateAdded = dateTaken / 1000L,
+    dateAdded = 0L,
     dateModified = dateTaken / 1000L,
     folderPath = folderPath,
     folderName = folderName,
@@ -815,5 +840,24 @@ private fun TrashPreviewWideAction(
     }
 }
 
-private fun TrashItemEntity.reviewDaysLeft(): Int =
-    TrashRetentionPolicy.daysUntilReview(reviewDueAt, System.currentTimeMillis())
+@Composable
+private fun trashRetentionLabel(item: TrashItemEntity, compact: Boolean): String {
+    val now = System.currentTimeMillis()
+    if (item.systemTrash) {
+        val expiresAt = item.systemExpiresAt
+        return when {
+            expiresAt == null -> stringResource(
+                if (compact) R.string.trash_system_label else R.string.trash_system_retention_unknown,
+            )
+            expiresAt <= now -> stringResource(R.string.trash_system_expiry_due)
+            compact -> stringResource(R.string.trash_system_expires_in, TrashRetentionPolicy.daysUntilReview(expiresAt, now))
+            else -> stringResource(R.string.trash_system_expires_on, formatDate(expiresAt))
+        }
+    }
+    val days = TrashRetentionPolicy.daysUntilReview(item.reviewDueAt, now)
+    return when {
+        days <= 0 -> stringResource(if (compact) R.string.trash_review_due else R.string.trash_review_overdue)
+        compact -> stringResource(R.string.trash_review_days_left, days)
+        else -> stringResource(R.string.trash_review_due_on, formatDate(item.reviewDueAt))
+    }
+}

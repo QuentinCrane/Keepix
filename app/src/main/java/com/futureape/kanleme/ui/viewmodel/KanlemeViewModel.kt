@@ -1,15 +1,22 @@
 package com.futureape.kanleme.ui.viewmodel
 
+import android.content.Context
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.futureape.kanleme.data.local.MediaAuthorizationJournal
+import com.futureape.kanleme.data.local.MediaAuthorizationPayload
+import com.futureape.kanleme.data.local.MediaAuthorizationTargetType
 import com.futureape.kanleme.data.local.PhotoEntity
+import com.futureape.kanleme.data.local.ProcessingStatus
 import com.futureape.kanleme.data.local.SimilarAnalysisContract
 import com.futureape.kanleme.data.local.SimilarAnalysisTaskEntity
 import com.futureape.kanleme.data.local.SimilarAnalysisTaskStatus
 import com.futureape.kanleme.data.local.TrashItemEntity
 import com.futureape.kanleme.data.local.VideoEntity
+import com.futureape.kanleme.data.media.MediaAccessSnapshot
 import com.futureape.kanleme.data.media.MediaAccessState
+import com.futureape.kanleme.data.media.observeMediaQueryTime
 import com.futureape.kanleme.data.media.AdvancedVideo
 import com.futureape.kanleme.data.media.VideoFolderKey
 import com.futureape.kanleme.data.media.AdvancedPhoto
@@ -19,7 +26,7 @@ import com.futureape.kanleme.data.media.normalizeAdvancedVideoMovePath
 import com.futureape.kanleme.data.media.MediaAuthorizationResult
 import com.futureape.kanleme.data.media.MediaOperationKind
 import com.futureape.kanleme.data.media.MediaOperationRequest
-import com.futureape.kanleme.data.media.MediaOperationTracker
+import com.futureape.kanleme.data.media.mediaIdentity
 import com.futureape.kanleme.data.repository.AppRepository
 import com.futureape.kanleme.data.repository.CleaningScope
 import com.futureape.kanleme.data.repository.DashboardStats
@@ -50,21 +57,27 @@ import com.futureape.kanleme.ui.i18n.UiText
 import com.futureape.kanleme.ui.i18n.dynamicUiText
 import com.futureape.kanleme.ui.i18n.uiText
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 
 private fun MediaAccessState?.toSyncOptions(): MediaLibrarySyncOptions =
@@ -115,14 +128,20 @@ data class PhotoUndoAnimation(
     val sequence: Long = System.nanoTime(),
 )
 
+data class PhotoBatchSummary(
+    val total: Int = 0,
+    val deleted: Int = 0,
+    val deletedBytes: Long = 0,
+)
+
 private data class PhotoSessionAction(
     val photo: PhotoEntity,
     val action: SwipeAction,
-    val operationId: Deferred<Long>,
+    val operationId: Long,
     val exitTargetX: Float,
     val exitTargetY: Float,
-    val undoPersistedAction: suspend (Long) -> Unit,
-    val affectsDeck: Boolean = true,
+    val scope: CleaningScope?,
+    val originalRelativePath: String? = null,
 )
 
 sealed interface PendingMediaAuthorizationTarget {
@@ -136,7 +155,7 @@ sealed interface PendingMediaAuthorizationTarget {
         val photo: PhotoEntity,
         val exitTargetX: Float,
         val exitTargetY: Float,
-        val affectsDeck: Boolean = true,
+        val sessionGeneration: Long?,
     ) : PendingMediaAuthorizationTarget
 
     data class VideoSystemTrash(
@@ -145,14 +164,12 @@ sealed interface PendingMediaAuthorizationTarget {
 
     data class UndoOperation(
         val operationId: Long,
-    ) : PendingMediaAuthorizationTarget
-
-    data class UndoLastAction(
         val mediaType: String?,
     ) : PendingMediaAuthorizationTarget
 
     data class PermanentDelete(
         val ids: List<Long>,
+        val remainingIds: List<Long> = emptyList(),
     ) : PendingMediaAuthorizationTarget
 
     data class PhotoMove(
@@ -171,6 +188,13 @@ sealed interface PendingMediaAuthorizationTarget {
         val photo: PhotoEntity,
         val targetRelativePath: String,
         val originalRelativePath: String,
+        val sessionGeneration: Long?,
+    ) : PendingMediaAuthorizationTarget
+
+    data class UndoPhotoArchive(
+        val photo: PhotoEntity,
+        val operationId: Long,
+        val originalRelativePath: String,
     ) : PendingMediaAuthorizationTarget
 
     data class VideoArchive(
@@ -179,26 +203,24 @@ sealed interface PendingMediaAuthorizationTarget {
         val originalRelativePath: String,
     ) : PendingMediaAuthorizationTarget
 
-    data class PhotoActionWithMove(
-        val photo: PhotoEntity,
-        val action: SwipeAction,
-        val targetRelativePath: String,
-        val originalRelativePath: String,
-        val exitTargetX: Float,
-        val exitTargetY: Float,
-    ) : PendingMediaAuthorizationTarget
 }
 
 data class PendingMediaAuthorization(
-    val request: MediaOperationRequest,
+    val operationId: String,
+    val request: MediaOperationRequest?,
     val target: PendingMediaAuthorizationTarget,
+    val uris: List<String>,
+    val approved: Boolean = false,
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class KanlemeViewModel @Inject constructor(
     private val repository: AppRepository,
     private val settingsRepository: AppSettingsRepository,
     private val similarAnalysisScheduler: SimilarAnalysisScheduler,
+    private val authorizationJournal: MediaAuthorizationJournal,
+    @ApplicationContext private val context: Context,
 ) : ViewModel() {
     val advancedVideos = AdvancedVideoLibrary(viewModelScope, repository)
     val advancedPhotos = AdvancedPhotoLibrary(viewModelScope, repository)
@@ -219,11 +241,28 @@ class KanlemeViewModel @Inject constructor(
     private val _startupMediaBootstrapPending = MutableStateFlow(false)
     val startupMediaBootstrapPending = _startupMediaBootstrapPending.asStateFlow()
 
-    val settings: StateFlow<AppSettings> = settingsRepository.settings
-        .onEach { _settingsLoaded.value = true }
+    private val requestedPhotoFocusMode = MutableStateFlow<Boolean?>(null)
+    private val requestedVideoChrome = MutableStateFlow<Boolean?>(null)
+    private var photoFocusWrite: Job? = null
+    private var videoChromeWrite: Job? = null
+
+    val settings: StateFlow<AppSettings> = combine(
+        settingsRepository.settings.onEach { _settingsLoaded.value = true },
+        requestedPhotoFocusMode,
+        requestedVideoChrome,
+    ) { stored, focus, chrome ->
+        stored.copy(
+            photoFocusMode = focus ?: stored.photoFocusMode,
+            videoChromeVisible = chrome ?: stored.videoChromeVisible,
+        )
+    }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppSettings())
 
-    val dashboard: StateFlow<DashboardStats> = repository.observeDashboard()
+    private val resumedQueryTime = MutableSharedFlow<Long>(extraBufferCapacity = 1)
+    private val mediaQueryTime = merge(observeMediaQueryTime(context), resumedQueryTime)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), System.currentTimeMillis())
+
+    val dashboard: StateFlow<DashboardStats> = mediaQueryTime.flatMapLatest { repository.observeDashboard(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DashboardStats())
 
     val photoTypeStats: StateFlow<PhotoTypeStats> = repository.observePhotoTypeStats()
@@ -235,6 +274,8 @@ class KanlemeViewModel @Inject constructor(
 
     val recentPhotos = repository.observeRecentPhotos()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    fun observeViewablePhoto(id: Long) = repository.observeViewablePhoto(id)
+
     val timelinePhotos = repository.observeTimelinePhotos()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val timelineVideos = repository.observeTimelineVideos()
@@ -242,11 +283,11 @@ class KanlemeViewModel @Inject constructor(
     val cleanedPhotoHistory = repository.observeCleanedPhotoHistory()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val todayInHistoryPhotos = repository.observeTodayInHistory()
+    val todayInHistoryPhotos = mediaQueryTime.flatMapLatest { repository.observeTodayInHistory(now = it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-    val todayInHistoryVideos = repository.observeTodayInHistoryVideos()
+    val todayInHistoryVideos = mediaQueryTime.flatMapLatest { repository.observeTodayInHistoryVideos(now = it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-    val recentlyAddedPhotos = repository.observeRecentlyAddedPhotos()
+    val recentlyAddedPhotos = mediaQueryTime.flatMapLatest { repository.observeRecentlyAddedPhotos(now = it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val photoFolders = repository.observePhotoFolders()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -269,6 +310,9 @@ class KanlemeViewModel @Inject constructor(
     val similarPhotosUiState: StateFlow<SimilarPhotosUiState> = combine(similarGroups, similarDetectionState) { groups, detection ->
         SimilarPhotosUiState(groups = groups, detection = detection)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SimilarPhotosUiState())
+
+    private val _editingSimilarGroup = MutableStateFlow(false)
+    val editingSimilarGroup = _editingSimilarGroup.asStateFlow()
 
     private val _photoScope = MutableStateFlow(CleaningScope())
     val photoScope = _photoScope.asStateFlow()
@@ -315,11 +359,11 @@ class KanlemeViewModel @Inject constructor(
     private val _videoDeckPreviewPreparing = MutableStateFlow(false)
     val videoDeckPreviewPreparing = _videoDeckPreviewPreparing.asStateFlow()
 
-    private val _photoSessionActionCount = MutableStateFlow(0)
-    val photoSessionActionCount = _photoSessionActionCount.asStateFlow()
+    private val _photoBatchSummary = MutableStateFlow(PhotoBatchSummary())
+    val photoBatchSummary = _photoBatchSummary.asStateFlow()
+    private val _photoActionsSaving = MutableStateFlow(0)
+    val photoActionsSaving = _photoActionsSaving.asStateFlow()
 
-    private val _lastPhotoAction = MutableStateFlow<SwipeAction?>(null)
-    val lastPhotoAction = _lastPhotoAction.asStateFlow()
 
     private val _videoSessionActionCount = MutableStateFlow(0)
     val videoSessionActionCount = _videoSessionActionCount.asStateFlow()
@@ -334,11 +378,16 @@ class KanlemeViewModel @Inject constructor(
     val message = _message.asStateFlow()
     private val _pendingMediaAuthorization = MutableStateFlow<PendingMediaAuthorization?>(null)
     val pendingMediaAuthorization = _pendingMediaAuthorization.asStateFlow()
-    private val mediaOperationTracker = MediaOperationTracker()
+    private val authorizationMutex = Mutex()
+    private val authorizationReady = viewModelScope.async { recoverMediaAuthorization() }
     private val _mediaLibraryRefreshing = MutableStateFlow(false)
     val mediaLibraryRefreshing = _mediaLibraryRefreshing.asStateFlow()
 
-    private var lastAutoRefreshAccessKey: String? = null
+    private val _validatedCatalogAccessKey = MutableStateFlow<String?>(null)
+    val validatedCatalogAccessKey = _validatedCatalogAccessKey.asStateFlow()
+    private var libraryRefreshJob: Job? = null
+    private var libraryRefreshSequence = 0L
+    private var videoCleaningSessionActive = false
     private var currentMediaAccessState: MediaAccessState? = null
     private var photoDeckRefilling = false
     private var videoDeckRefilling = false
@@ -363,13 +412,17 @@ class KanlemeViewModel @Inject constructor(
     private var videoDeckPreviewGeneration = 0L
     private var photoDayMemoryWindowGeneration = 0L
     private var lastGeneratedRandomSeed = 1L
-    private val pendingPhotoActionMediaIds = mutableSetOf<Long>()
-    private val handledPhotoActionMediaIds = mutableSetOf<Long>()
+    private val pendingPhotoActionIds = mutableSetOf<Long>()
+    private val handledPhotoActionIds = mutableSetOf<Long>()
     private val photoSessionActions = ArrayDeque<PhotoSessionAction>()
-    private val photoPersistenceBarriers = mutableMapOf<Long, Job>()
-    private val handledVideoActionMediaIds = mutableSetOf<Long>()
-    private val videoActionInFlightMediaIds = mutableSetOf<Long>()
-    private val pendingVideoKeepOperations = mutableMapOf<Long, Deferred<Long>>()
+    private val photoMutationMutex = Mutex()
+    private var photoSessionGeneration = 0L
+    private val handledVideoActionIds = mutableSetOf<Long>()
+    private val videoKeepCommitIds = mutableSetOf<Long>()
+    private val videoActionInFlightIds = mutableSetOf<Long>()
+    private var viewedVideo: VideoEntity? = null
+    private var videoSessionGeneration = 0L
+    private var videoDateModeBeforeSession = "all"
 
     val photoDeckMatchesCurrentScope = combine(_photoScope, _photoDeckScope) { scope, deckScope ->
         samePhotoDeckScope(deckScope, scope)
@@ -381,37 +434,43 @@ class KanlemeViewModel @Inject constructor(
                 val persisted = settingsRepository.loadStartupSettings()
                 val photoScope = startupSeededScope(persisted.toPhotoCleaningScope())
                 val videoScope = startupSeededScope(persisted.toVideoCleaningScope())
-                if (photoScope.sortOrder == "random") {
-                    settingsRepository.setPhotoSortOrderWithSeed("random", photoScope.randomSeed)
-                }
-                if (videoScope.sortOrder == "random") {
-                    settingsRepository.setVideoSortOrderWithSeed("random", videoScope.randomSeed)
-                }
+                settingsRepository.setStartupRandomSeeds(
+                    photoSeed = photoScope.randomSeed.takeIf { photoScope.sortOrder == "random" },
+                    videoSeed = videoScope.randomSeed.takeIf { videoScope.sortOrder == "random" },
+                )
                 _photoScope.value = photoScope
                 _videoScope.value = videoScope
                 _organizerScopesReady.value = true
-                loadPhotoDeckPreview(photoScope)
-                loadPhotoDeck(photoScope)
+                if (MediaAccessSnapshot.current(context).isFullVisualAccess) {
+                    loadPhotoDeckPreview(photoScope)
+                }
             }
         }
     }
 
-    fun onMediaAccessReady(access: MediaAccessState, accessLabel: String) {
-        if (lastAutoRefreshAccessKey == access.key && !access.isPartialVisualAccess) return
-        lastAutoRefreshAccessKey = access.key
+    fun onMediaAccessReady(access: MediaAccessState) {
+        resumedQueryTime.tryEmit(System.currentTimeMillis())
+        val changed = currentMediaAccessState?.key != access.key
         currentMediaAccessState = access
-        val needsBootstrap = _photoDeck.value.isEmpty() &&
-            _videoDeck.value.isEmpty() &&
-            dashboard.value.photoCount == 0 &&
-            dashboard.value.videoCount == 0
-        if (needsBootstrap) _startupMediaBootstrapPending.value = true
-        // 首次授权后的自动同步不再弹出悬浮提示，避免遮挡首页或整理页按钮。
-        refreshLibrary(
-            accessLabel = accessLabel,
-            showMessage = false,
-            startupBootstrap = needsBootstrap,
-            syncOptions = access.toSyncOptions(),
-        )
+        if (!access.isFullVisualAccess) {
+            _validatedCatalogAccessKey.value = null
+            invalidatePhotoDeckLoads()
+            invalidateVideoDeckLoads()
+            _photoDeck.value = emptyList()
+            _photoDeckPreview.value = emptyList()
+            _videoDeck.value = emptyList()
+            _videoDeckPreview.value = emptyList()
+            clearPhotoDayMemoryWindow()
+        }
+        if (!access.isGranted) {
+            libraryRefreshSequence++
+            libraryRefreshJob?.cancel()
+            _mediaLibraryRefreshing.value = false
+            _startupMediaBootstrapPending.value = false
+            return
+        }
+        if (!changed && access.isFullVisualAccess && libraryRefreshJob?.isActive == true) return
+        refreshLibrary(showMessage = false)
     }
 
     private fun resumeSimilarAnalysisIfEnabled(access: MediaAccessState) {
@@ -430,49 +489,67 @@ class KanlemeViewModel @Inject constructor(
         }
     }
 
-    fun refreshLibrary(
-        accessLabel: String? = null,
-        showMessage: Boolean = true,
-        startupBootstrap: Boolean = false,
-        syncOptions: MediaLibrarySyncOptions? = null,
-    ) = viewModelScope.launch {
-        val prefix = accessLabel?.let { it + "：" }.orEmpty()
-        val showPhotoPreparing = _photoDeck.value.isEmpty()
-        if (showPhotoPreparing) _photoDeckPreparing.value = true
+    fun refreshLibrary(showMessage: Boolean = true): Job {
+        val access = MediaAccessSnapshot.current(context)
+        currentMediaAccessState = access
+        val sequence = ++libraryRefreshSequence
+        libraryRefreshJob?.cancel()
+        val bootstrap = _photoDeck.value.isEmpty() && _videoDeck.value.isEmpty() &&
+            dashboard.value.photoCount == 0 && dashboard.value.videoCount == 0
+        _startupMediaBootstrapPending.value = bootstrap
         _mediaLibraryRefreshing.value = true
-        try {
-            runCatching { repository.refreshMediaLibrary(syncOptions ?: currentMediaAccessState.toSyncOptions()) }
-                .onSuccess { (p, v) ->
-                    if (showMessage) {
-                        _message.value = uiText(R.string.message_library_synced, p, v)
-                    }
-                    if (_photoDeck.value.isEmpty()) {
-                        invalidatePhotoDeckLoads()
-                        _photoDeckPreview.value = emptyList()
-                        requestPhotoDeckPreview(
-                            scope = _photoScope.value,
-                            allowDuringSession = true,
-                            promoteToDeckWhenReady = photoCleaningSessionActive,
-                        )
-                        loadPhotoDeck(_photoScope.value)
-                    } else if (showPhotoPreparing) {
-                        _photoDeckPreparing.value = false
-                    }
-                    if (_videoDeck.value.isEmpty()) {
-                        videoDeckPreviewScope = null
-                        videoDeckPreviewScopeLoaded = false
-                        loadVideoDeckPreview(_videoScope.value)
-                    }
-                    currentMediaAccessState?.let(::resumeSimilarAnalysisIfEnabled)
+        libraryRefreshJob = viewModelScope.launch {
+            try {
+                organizerScopesReady.first { it }
+                val (photos, videos) = repository.refreshMediaLibrary(access.toSyncOptions())
+                if (sequence != libraryRefreshSequence) return@launch
+                val previewLostPhotos = dropUnavailableCachedMedia()
+                if (sequence != libraryRefreshSequence) return@launch
+                if (showMessage) _message.value = uiText(R.string.message_library_synced, photos, videos)
+                if (photoCleaningSessionActive && _photoDeck.value.isEmpty()) {
+                    invalidatePhotoDeckLoads()
+                    _photoDeckPreview.value = emptyList()
+                    requestPhotoDeckPreview(allowDuringSession = true)
+                    loadPhotoDeck(_photoScope.value)
+                } else if (!photoCleaningSessionActive && _photoDeck.value.isEmpty()) {
+                    val reload = previewLostPhotos || (photos > 0 && _photoDeckPreview.value.isEmpty())
+                    requestPhotoDeckPreview(reload = reload)
                 }
-                .onFailure {
-                    if (showPhotoPreparing) _photoDeckPreparing.value = false
-                    _message.value = it.message?.let(::dynamicUiText) ?: uiText(R.string.message_library_sync_failed)
+                if (_videoDeck.value.isEmpty()) {
+                    videoDeckPreviewScope = null
+                    videoDeckPreviewScopeLoaded = false
+                    if (videoCleaningSessionActive) loadVideoDeck(_videoScope.value)
+                    else loadVideoDeckPreview(_videoScope.value)
                 }
-        } finally {
-            _mediaLibraryRefreshing.value = false
-            if (startupBootstrap) _startupMediaBootstrapPending.value = false
+                _validatedCatalogAccessKey.value = access.key
+                if (access.isGranted) resumeSimilarAnalysisIfEnabled(access)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                _message.value = failure.message?.let(::dynamicUiText) ?: uiText(R.string.message_library_sync_failed)
+            } finally {
+                if (sequence == libraryRefreshSequence) {
+                    _mediaLibraryRefreshing.value = false
+                    _startupMediaBootstrapPending.value = false
+                }
+            }
         }
+        return requireNotNull(libraryRefreshJob)
+    }
+
+    private suspend fun dropUnavailableCachedMedia(): Boolean {
+        val cachedPhotos = (_photoDeck.value + _photoDeckPreview.value).map { it.id }.toSet()
+        val cachedVideos = (_videoDeck.value + _videoDeckPreview.value).map { it.id }.toSet()
+        if (cachedPhotos.isEmpty() && cachedVideos.isEmpty()) return false
+        val (availablePhotos, availableVideos) = repository.visibleQueueIds(cachedPhotos.toList(), cachedVideos.toList())
+        val unavailablePhotos = cachedPhotos - availablePhotos
+        val unavailableVideos = cachedVideos - availableVideos
+        _photoDeck.value = _photoDeck.value.filterNot { it.id in unavailablePhotos }
+        val previousPreview = _photoDeckPreview.value
+        _photoDeckPreview.value = previousPreview.filterNot { it.id in unavailablePhotos }
+        _videoDeck.value = _videoDeck.value.filterNot { it.id in unavailableVideos }
+        _videoDeckPreview.value = _videoDeckPreview.value.filterNot { it.id in unavailableVideos }
+        return _photoDeckPreview.value.size < previousPreview.size
     }
 
     fun clearMessage() { _message.value = null }
@@ -491,75 +568,268 @@ class KanlemeViewModel @Inject constructor(
 
     private suspend fun requestMediaAuthorization(
         kind: MediaOperationKind,
-        mediaUris: Collection<String>,
         isTrashed: Boolean,
         target: PendingMediaAuthorizationTarget,
+    ) = submitMediaAuthorization {
+        val uri = when (target) {
+            is PendingMediaAuthorizationTarget.PhotoSystemTrash -> livePhoto(target.photo)?.identity?.uri
+            is PendingMediaAuthorizationTarget.VideoSystemTrash -> liveVideo(target.video)?.identity?.uri
+            is PendingMediaAuthorizationTarget.PhotoMove -> livePhoto(target.photo)?.identity?.uri
+            is PendingMediaAuthorizationTarget.VideoMove -> liveVideo(target.video)?.identity?.uri
+            is PendingMediaAuthorizationTarget.PhotoArchive -> livePhoto(target.photo)?.identity?.uri
+            is PendingMediaAuthorizationTarget.VideoArchive -> liveVideo(target.video)?.identity?.uri
+            is PendingMediaAuthorizationTarget.UndoPhotoArchive -> livePhoto(target.photo)?.identity?.uri
+            else -> null
+        }
+        val result = if (uri == null) MediaAuthorizationResult.Failed("媒体文件已更改或当前权限无法访问")
+            else repository.createMediaAuthorizationRequest(kind, listOf(uri), isTrashed)
+        result to target
+    }
+
+    private suspend fun submitMediaAuthorization(
+        prepare: suspend () -> Pair<MediaAuthorizationResult, PendingMediaAuthorizationTarget>?,
     ) {
-        if (_pendingMediaAuthorization.value != null) {
+        authorizationReady.await()
+        if (!authorizationMutex.tryLock()) {
             _message.value = uiText(R.string.message_media_authorization_in_progress)
             return
         }
-        val result = runCatching {
-            repository.createMediaAuthorizationRequest(kind, mediaUris, isTrashed)
-        }.getOrElse { throwable ->
-            MediaAuthorizationResult.Failed(throwable.message ?: "系统媒体授权请求失败")
-        }
-        when (result) {
-            MediaAuthorizationResult.Completed -> completeMediaAuthorization(target)
-            is MediaAuthorizationResult.NeedsUserConsent -> {
-                if (mediaOperationTracker.register(result.request.operationId)) {
-                    _pendingMediaAuthorization.value = PendingMediaAuthorization(result.request, target)
-                } else {
-                    _message.value = uiText(R.string.message_media_authorization_failed)
+        var continuation: PendingMediaAuthorizationTarget? = null
+        try {
+            if (_pendingMediaAuthorization.value != null) {
+                _message.value = uiText(R.string.message_media_authorization_in_progress)
+                return
+            }
+            val (result, target) = prepare() ?: return
+            when (result) {
+                MediaAuthorizationResult.Completed -> {
+                    if (completeMediaAuthorization(target, emptyList())) continuation = target
                 }
+                is MediaAuthorizationResult.NeedsUserConsent -> {
+                    val request = result.request
+                    val uris = request.uris.map { it.toString() }
+                    check(authorizationJournal.reserve(request.operationId, target.toPayload(uris).encode())) {
+                        "另一项媒体操作正在等待系统授权"
+                    }
+                    _pendingMediaAuthorization.value = PendingMediaAuthorization(request.operationId, request, target, uris)
+                }
+                is MediaAuthorizationResult.Cancelled -> _message.value = uiText(R.string.message_media_authorization_cancelled)
+                is MediaAuthorizationResult.PartialFailure -> _message.value = uiText(R.string.message_media_authorization_partial)
+                is MediaAuthorizationResult.Failed -> _message.value = dynamicUiText(result.reason)
             }
-            is MediaAuthorizationResult.Cancelled -> {
-                _message.value = uiText(R.string.message_media_authorization_cancelled)
-            }
-            is MediaAuthorizationResult.PartialFailure -> {
-                _message.value = uiText(R.string.message_media_authorization_partial)
-            }
-            is MediaAuthorizationResult.Failed -> {
-                _message.value = dynamicUiText(result.reason)
-            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            authorizationError(error)
+        } finally {
+            authorizationMutex.unlock()
         }
+        continueMediaAuthorization(continuation)
     }
 
-    fun onMediaAuthorizationResult(approved: Boolean) {
-        val pending = _pendingMediaAuthorization.value ?: return
-        if (!mediaOperationTracker.consume(pending.request.operationId)) return
-        _pendingMediaAuthorization.value = null
-        if (!approved) {
-            resetAfterMediaAuthorizationCancelled(pending.target)
-            _message.value = uiText(R.string.message_media_authorization_cancelled)
-            return
-        }
+    suspend fun launchMediaAuthorization(
+        operationId: String,
+        isReady: () -> Boolean,
+        launch: () -> Unit,
+    ): Boolean = authorizationMutex.withLock {
+        val pending = _pendingMediaAuthorization.value?.takeIf { it.operationId == operationId }
+        pending?.request != null && authorizationJournal.launchWhenReady(operationId, isReady, launch)
+    }
+
+    fun onMediaAuthorizationResult(operationId: String, approved: Boolean) {
         viewModelScope.launch {
-            runCatching { completeMediaAuthorization(pending.target) }
-                .onFailure { throwable ->
-                    resetAfterMediaAuthorizationCancelled(pending.target)
-                    _message.value = throwable.message?.let(::dynamicUiText)
-                        ?: uiText(R.string.message_media_authorization_failed)
+            var continuation: PendingMediaAuthorizationTarget? = null
+            authorizationMutex.withLock {
+                val pending = _pendingMediaAuthorization.value?.takeIf { it.operationId == operationId }
+                    ?: return@withLock
+                try {
+                    if (approved) {
+                        if (!pending.approved && !authorizationJournal.markApproved(operationId)) return@withLock
+                        _pendingMediaAuthorization.value = pending.copy(approved = true)
+                        if (completeMediaAuthorization(pending.target, pending.uris)) continuation = pending.target
+                    } else {
+                        if (pending.approved) return@withLock
+                        resetAfterMediaAuthorizationCancelled(pending.target)
+                        _message.value = uiText(R.string.message_media_authorization_cancelled)
+                    }
+                    clearMediaAuthorization(operationId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    // The retained journal permits retry after a transient database or access failure.
+                    _pendingMediaAuthorization.value = pending.copy(request = null, approved = approved)
+                    authorizationError(error)
                 }
+            }
+            continueMediaAuthorization(continuation)
         }
     }
 
-    fun onMediaAuthorizationLaunchFailed() {
-        val pending = _pendingMediaAuthorization.value ?: return
-        if (!mediaOperationTracker.consume(pending.request.operationId)) return
-        _pendingMediaAuthorization.value = null
-        resetAfterMediaAuthorizationCancelled(pending.target)
-        _message.value = uiText(R.string.message_media_authorization_failed)
+    fun onMediaAuthorizationLaunchFailed(operationId: String) {
+        viewModelScope.launch {
+            authorizationMutex.withLock {
+                val pending = _pendingMediaAuthorization.value?.takeIf { it.operationId == operationId }
+                    ?: return@withLock
+                resetAfterMediaAuthorizationCancelled(pending.target)
+                clearMediaAuthorization(operationId)
+                _message.value = uiText(R.string.message_media_authorization_failed)
+            }
+        }
     }
 
-    private suspend fun completeMediaAuthorization(target: PendingMediaAuthorizationTarget) {
+    private suspend fun clearMediaAuthorization(operationId: String) {
+        authorizationJournal.clear(operationId)
+        _pendingMediaAuthorization.value = null
+    }
+
+    private fun authorizationError(error: Exception) {
+        _message.value = error.message?.let(::dynamicUiText) ?: uiText(R.string.message_media_authorization_failed)
+    }
+
+    private suspend fun livePhoto(photo: PhotoEntity) =
+        repository.inspectMedia(photo.mediaIdentity, photo.displayName, photo.size)
+
+    private suspend fun liveVideo(video: VideoEntity) =
+        repository.inspectMedia(video.mediaIdentity, video.displayName, video.size)
+
+    private suspend fun recoverMediaAuthorization() {
+        try {
+            val saved = authorizationJournal.current() ?: return
+            val payload = runCatching { MediaAuthorizationPayload.decode(saved.payload) }.getOrElse {
+                authorizationJournal.clear(saved.operationId)
+                _message.value = uiText(R.string.message_media_authorization_failed)
+                return
+            }
+            val target = if (saved.launched) restoreAuthorizationTarget(payload) else null
+            if (target == null) {
+                authorizationJournal.clear(saved.operationId)
+                return
+            }
+            _pendingMediaAuthorization.value = PendingMediaAuthorization(
+                operationId = saved.operationId, request = null, target = target, uris = payload.uris, approved = saved.approved,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            authorizationError(error)
+        }
+    }
+
+    suspend fun reconcileMediaAuthorization(operationId: String) = authorizationMutex.withLock {
+        val pending = _pendingMediaAuthorization.value?.takeIf { it.operationId == operationId && it.request == null }
+            ?: return@withLock
+        try {
+            val applied = when (val target = pending.target) {
+                is PendingMediaAuthorizationTarget.PhotoSystemTrash -> livePhoto(target.photo)?.trashed
+                is PendingMediaAuthorizationTarget.VideoSystemTrash -> liveVideo(target.video)?.trashed
+                is PendingMediaAuthorizationTarget.PhotoMove ->
+                    livePhoto(target.photo)?.relativePath?.let { it == target.targetRelativePath }
+                is PendingMediaAuthorizationTarget.VideoMove ->
+                    liveVideo(target.video)?.relativePath?.let { it == target.targetRelativePath }
+                is PendingMediaAuthorizationTarget.PhotoArchive ->
+                    livePhoto(target.photo)?.relativePath?.let { it == target.targetRelativePath }
+                is PendingMediaAuthorizationTarget.VideoArchive ->
+                    liveVideo(target.video)?.relativePath?.let { it == target.targetRelativePath }
+                is PendingMediaAuthorizationTarget.UndoPhotoArchive ->
+                    livePhoto(target.photo)?.relativePath?.let { it == target.originalRelativePath }
+                else -> true  // Repository revalidates restore, undo and deletion before committing.
+            }
+            if (applied == null) {
+                if (MediaAccessSnapshot.current(context).isFullVisualAccess) clearMediaAuthorization(operationId)
+                return@withLock
+            }
+            if (applied || pending.approved) {
+                completeMediaAuthorization(pending.target, if (pending.approved) pending.uris else emptyList())
+            }
+            clearMediaAuthorization(operationId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            authorizationError(error)
+            if (!pending.approved) clearMediaAuthorization(operationId)
+        }
+    }
+
+    private fun PendingMediaAuthorizationTarget.toPayload(uris: List<String>): MediaAuthorizationPayload = when (this) {
+        is PendingMediaAuthorizationTarget.RestoreTrash ->
+            MediaAuthorizationPayload(MediaAuthorizationTargetType.Restore, ids, uris)
+        is PendingMediaAuthorizationTarget.PermanentDelete ->
+            MediaAuthorizationPayload(MediaAuthorizationTargetType.Delete, ids, uris)
+        is PendingMediaAuthorizationTarget.PhotoSystemTrash ->
+            MediaAuthorizationPayload(MediaAuthorizationTargetType.PhotoTrash, listOf(photo.id), uris)
+        is PendingMediaAuthorizationTarget.VideoSystemTrash ->
+            MediaAuthorizationPayload(MediaAuthorizationTargetType.VideoTrash, listOf(video.id), uris)
+        is PendingMediaAuthorizationTarget.UndoOperation ->
+            MediaAuthorizationPayload(MediaAuthorizationTargetType.Undo, listOf(operationId), uris, mediaType)
+        is PendingMediaAuthorizationTarget.PhotoMove ->
+            MediaAuthorizationPayload(MediaAuthorizationTargetType.PhotoMove, listOf(photo.id), uris, targetPath = targetRelativePath)
+        is PendingMediaAuthorizationTarget.VideoMove ->
+            MediaAuthorizationPayload(MediaAuthorizationTargetType.VideoMove, listOf(video.id), uris, targetPath = targetRelativePath)
+        is PendingMediaAuthorizationTarget.PhotoArchive ->
+            MediaAuthorizationPayload(MediaAuthorizationTargetType.PhotoArchive, listOf(photo.id), uris,
+                targetPath = targetRelativePath, originalPath = originalRelativePath)
+        is PendingMediaAuthorizationTarget.UndoPhotoArchive ->
+            MediaAuthorizationPayload(MediaAuthorizationTargetType.UndoPhotoArchive, listOf(photo.id, operationId), uris,
+                originalPath = originalRelativePath)
+        is PendingMediaAuthorizationTarget.VideoArchive ->
+            MediaAuthorizationPayload(MediaAuthorizationTargetType.VideoArchive, listOf(video.id), uris,
+                targetPath = targetRelativePath, originalPath = originalRelativePath)
+    }
+
+    private suspend fun restoreAuthorizationTarget(payload: MediaAuthorizationPayload): PendingMediaAuthorizationTarget? =
+        when (payload.type) {
+            MediaAuthorizationTargetType.Restore -> PendingMediaAuthorizationTarget.RestoreTrash(
+                payload.ids, repository.trashForMediaOperation(payload.ids),
+            )
+            MediaAuthorizationTargetType.Delete -> PendingMediaAuthorizationTarget.PermanentDelete(payload.ids)
+            MediaAuthorizationTargetType.Undo ->
+                PendingMediaAuthorizationTarget.UndoOperation(payload.ids.single(), payload.mediaType)
+            MediaAuthorizationTargetType.PhotoTrash -> repository.photoForMediaOperation(payload.ids.single())?.let {
+                PendingMediaAuthorizationTarget.PhotoSystemTrash(it, 0f, 0f, sessionGeneration = null)
+            }
+            MediaAuthorizationTargetType.VideoTrash -> repository.videoForMediaOperation(payload.ids.single())?.let {
+                PendingMediaAuthorizationTarget.VideoSystemTrash(it)
+            }
+            MediaAuthorizationTargetType.PhotoMove -> repository.photoForMediaOperation(payload.ids.single())?.let {
+                PendingMediaAuthorizationTarget.PhotoMove(it, requireNotNull(payload.targetPath))
+            }
+            MediaAuthorizationTargetType.VideoMove -> repository.videoForMediaOperation(payload.ids.single())?.let {
+                PendingMediaAuthorizationTarget.VideoMove(it, requireNotNull(payload.targetPath))
+            }
+            MediaAuthorizationTargetType.PhotoArchive -> repository.photoForMediaOperation(payload.ids.single())?.let {
+                PendingMediaAuthorizationTarget.PhotoArchive(it, requireNotNull(payload.targetPath), requireNotNull(payload.originalPath), null)
+            }
+            MediaAuthorizationTargetType.VideoArchive -> repository.videoForMediaOperation(payload.ids.single())?.let {
+                PendingMediaAuthorizationTarget.VideoArchive(it, requireNotNull(payload.targetPath), requireNotNull(payload.originalPath))
+            }
+            MediaAuthorizationTargetType.UndoPhotoArchive -> repository.photoForMediaOperation(payload.ids.first())?.let {
+                PendingMediaAuthorizationTarget.UndoPhotoArchive(it, payload.ids[1], requireNotNull(payload.originalPath))
+            }
+        }
+
+    private fun continueMediaAuthorization(target: PendingMediaAuthorizationTarget?) {
+        when (target) {
+            is PendingMediaAuthorizationTarget.RestoreTrash ->
+                if (target.remainingItems.isNotEmpty()) restoreTrashItems(target.remainingItems)
+            is PendingMediaAuthorizationTarget.PermanentDelete ->
+                if (target.remainingIds.isNotEmpty()) viewModelScope.launch { requestPermanentDeleteIds(target.remainingIds) }
+            else -> Unit
+        }
+    }
+
+    private suspend fun completeMediaAuthorization(
+        target: PendingMediaAuthorizationTarget,
+        approvedUris: List<String>,
+    ): Boolean {
         when (target) {
             is PendingMediaAuthorizationTarget.RestoreTrash -> {
-                repository.restoreTrashItemsAfterSystemAuthorization(target.ids)
-                restoreTrashItemsToDeck(target.items)
-                if (target.remainingItems.isNotEmpty()) {
-                    restoreTrashItems(target.remainingItems)
-                } else {
+                val restored = repository.restoreTrashItemsAfterSystemAuthorization(target.ids)
+                restoreTrashItemsToDeck(target.items.filter { it.id in restored })
+                if (restored.size != target.ids.size) {
+                    _message.value = uiText(R.string.message_media_authorization_partial)
+                    return false
+                }
+                if (target.remainingItems.isEmpty()) {
                     _message.value = if (target.ids.size > 1) {
                         uiText(R.string.message_trash_all_restored)
                     } else {
@@ -571,19 +841,19 @@ class KanlemeViewModel @Inject constructor(
                 commitPhotoSystemTrash(target)
             }
             is PendingMediaAuthorizationTarget.VideoSystemTrash -> {
-                onVideoAction(target.video, SwipeAction.Delete, systemTrashAuthorized = true)
-            }
-            is PendingMediaAuthorizationTarget.UndoOperation -> {
-                if (!repository.undoOperationAfterSystemAuthorization(target.operationId)) {
-                    throw IllegalStateException("撤销操作已失效")
+                persistVideoAction(target.video, SwipeAction.Delete) {
+                    repository.handleVideoAction(target.video, SwipeAction.Delete, systemTrashAuthorized = true)
                 }
             }
-            is PendingMediaAuthorizationTarget.UndoLastAction -> {
-                val ok = repository.undoLastActionAfterSystemAuthorization(target.mediaType)
-                applyUndoLastActionResult(target.mediaType, ok)
+            is PendingMediaAuthorizationTarget.UndoOperation -> {
+                photoMutationMutex.withLock {
+                    val ok = repository.undoOperationAfterSystemAuthorization(target.operationId)
+                    if (ok && restoreCommittedPhotoAction(target.operationId)) return@withLock
+                    applyUndoLastActionResult(target.mediaType, ok)
+                }
             }
             is PendingMediaAuthorizationTarget.PermanentDelete -> {
-                val finalization = repository.finalizePermanentDelete(target.ids)
+                val finalization = repository.finalizePermanentDelete(target.ids, approvedUris)
                 when (finalization.result) {
                     MediaAuthorizationResult.Completed -> {
                         _message.value = if (finalization.deletedTrashIds.size > 1) {
@@ -594,6 +864,7 @@ class KanlemeViewModel @Inject constructor(
                     }
                     is MediaAuthorizationResult.PartialFailure -> {
                         _message.value = uiText(R.string.message_media_authorization_partial)
+                        return false
                     }
                     is MediaAuthorizationResult.Failed -> {
                         _message.value = dynamicUiText(finalization.result.reason)
@@ -652,14 +923,23 @@ class KanlemeViewModel @Inject constructor(
             }
             is PendingMediaAuthorizationTarget.PhotoArchive -> commitPhotoArchive(target)
             is PendingMediaAuthorizationTarget.VideoArchive -> commitVideoArchive(target)
-            is PendingMediaAuthorizationTarget.PhotoActionWithMove -> commitPhotoActionWithMove(target)
+            is PendingMediaAuthorizationTarget.UndoPhotoArchive -> photoMutationMutex.withLock {
+                if (repository.prepareUndoOperation(operationId = target.operationId).operationId == null) return@withLock
+                val result = repository.movePhotoToFolder(target.photo, target.originalRelativePath, writeAuthorized = true)
+                check(result.success) { result.message }
+                val ok = repository.undoOperation(target.operationId)
+                if (ok && restoreCommittedPhotoAction(target.operationId)) return@withLock
+                applyUndoLastActionResult("photo", ok)
+            }
         }
+        return true
     }
 
     private fun resetAfterMediaAuthorizationCancelled(target: PendingMediaAuthorizationTarget) {
         when (target) {
             is PendingMediaAuthorizationTarget.RestoreTrash -> Unit
             is PendingMediaAuthorizationTarget.PhotoSystemTrash -> {
+                if (target.sessionGeneration != photoSessionGeneration) return
                 _photoUndoAnimation.value = PhotoUndoAnimation(
                     mediaStoreId = target.photo.mediaStoreId,
                     action = SwipeAction.Delete,
@@ -675,202 +955,77 @@ class KanlemeViewModel @Inject constructor(
                 target.advancedVideo?.let { advancedVideos.finishAction(it.uri) }
             }
             is PendingMediaAuthorizationTarget.UndoOperation,
-            is PendingMediaAuthorizationTarget.UndoLastAction,
             is PendingMediaAuthorizationTarget.PermanentDelete -> Unit
             is PendingMediaAuthorizationTarget.PhotoMove -> target.advancedPhoto?.let { advancedPhotos.finishAction(it.uri) }
             is PendingMediaAuthorizationTarget.PhotoArchive,
+            is PendingMediaAuthorizationTarget.UndoPhotoArchive,
             is PendingMediaAuthorizationTarget.VideoArchive,
-            is PendingMediaAuthorizationTarget.PhotoActionWithMove,
             -> Unit
         }
     }
 
-    private fun commitPhotoSystemTrash(target: PendingMediaAuthorizationTarget.PhotoSystemTrash) {
-        if (target.affectsDeck) {
-            if (!applyOptimisticPhotoAction(target.photo, SwipeAction.Delete)) return
-            val operationId = persistPhotoAction(target.photo) {
-                repository.handlePhotoAction(target.photo, SwipeAction.Delete, systemTrashAuthorized = true)
-            }
-            rememberPhotoSessionAction(
-                photo = target.photo,
-                action = SwipeAction.Delete,
-                operationId = operationId,
-                exitTargetX = target.exitTargetX,
-                exitTargetY = target.exitTargetY,
-            )
-            return
-        }
-
-        val operationId = viewModelScope.async {
+    private suspend fun commitPhotoSystemTrash(target: PendingMediaAuthorizationTarget.PhotoSystemTrash) {
+        persistPhotoAction(
+            target.photo, SwipeAction.Delete, target.exitTargetX, target.exitTargetY, target.sessionGeneration,
+        ) {
             repository.handlePhotoAction(target.photo, SwipeAction.Delete, systemTrashAuthorized = true)
         }
-        rememberPhotoSessionAction(
-            photo = target.photo,
-            action = SwipeAction.Delete,
-            operationId = operationId,
-            exitTargetX = target.exitTargetX,
-            exitTargetY = target.exitTargetY,
-            affectsDeck = false,
-        )
-        viewModelScope.launch {
-            runCatching { operationId.await() }
-                .onSuccess { _message.value = uiText(R.string.message_system_trash_success) }
-                .onFailure { throwable ->
-                    dropLastPhotoSessionAction(target.photo.mediaStoreId)
-                    _message.value = throwable.message?.let(::dynamicUiText)
-                        ?: uiText(R.string.message_media_authorization_failed)
-                }
-        }
-    }
-
-    private fun commitPhotoActionWithMove(target: PendingMediaAuthorizationTarget.PhotoActionWithMove) {
-        if (!applyOptimisticPhotoAction(target.photo, target.action)) return
-        val operationId = persistPhotoAction(target.photo) {
-            val result = repository.movePhotoToFolder(
-                target.photo,
-                target.targetRelativePath,
-                writeAuthorized = true,
-            )
-            if (!result.success) error(result.message)
-            try {
-                repository.handlePhotoAction(target.photo, target.action)
-            } catch (throwable: Throwable) {
-                runCatching {
-                    repository.movePhotoToFolder(
-                        target.photo,
-                        target.originalRelativePath,
-                        writeAuthorized = true,
-                    )
-                }
-                throw throwable
-            }
-        }
-        rememberPhotoSessionAction(
-            photo = target.photo,
-            action = target.action,
-            operationId = operationId,
-            exitTargetX = target.exitTargetX,
-            exitTargetY = target.exitTargetY,
-            undoPersistedAction = { id ->
-                repository.undoOperation(id)
-                requestMediaAuthorization(
-                    kind = MediaOperationKind.WRITE,
-                    mediaUris = listOf(target.photo.uri),
-                    isTrashed = false,
-                    target = PendingMediaAuthorizationTarget.PhotoMove(
-                        photo = target.photo,
-                        targetRelativePath = target.originalRelativePath,
-                    ),
-                )
-            },
-        )
+        if (target.sessionGeneration == null) _message.value = dynamicUiText("已移入回收站")
     }
 
     private suspend fun commitPhotoArchive(target: PendingMediaAuthorizationTarget.PhotoArchive) {
-        handledPhotoActionMediaIds += target.photo.mediaStoreId
-        invalidatePhotoDeckLoads()
-        val result = repository.movePhotoToFolder(
-            target.photo,
-            target.targetRelativePath,
-            writeAuthorized = true,
-        )
-        if (!result.success) {
-            handledPhotoActionMediaIds -= target.photo.mediaStoreId
-            error(result.message)
-        }
-        val operationId = try {
-            repository.handlePhotoAction(target.photo, SwipeAction.Keep)
-        } catch (throwable: Throwable) {
-            runCatching {
-                repository.movePhotoToFolder(
-                    target.photo,
-                    target.originalRelativePath,
-                    writeAuthorized = true,
-                )
+        persistPhotoAction(
+            target.photo, SwipeAction.Keep, 980f, 0f, target.sessionGeneration, target.originalRelativePath,
+        ) {
+            val result = repository.movePhotoToFolder(target.photo, target.targetRelativePath, writeAuthorized = true)
+            check(result.success) { result.message }
+            val operationId = try {
+                repository.handlePhotoAction(target.photo, SwipeAction.Keep).also {
+                    check(it > 0L) { "照片状态已改变，请重新选择" }
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                runCatching {
+                    repository.movePhotoToFolder(target.photo, target.originalRelativePath, writeAuthorized = true)
+                }
+                throw error
             }
-            handledPhotoActionMediaIds -= target.photo.mediaStoreId
-            throw throwable
+            _message.value = dynamicUiText(result.message)
+            operationId
         }
-        _photoDeck.value = _photoDeck.value.filterNot { it.mediaStoreId == target.photo.mediaStoreId }
-        _photoSessionActionCount.value += 1
-        _lastPhotoAction.value = SwipeAction.Keep
-        rememberPhotoSessionAction(
-            photo = target.photo,
-            action = SwipeAction.Keep,
-            operationId = CompletableDeferred(operationId),
-            exitTargetX = 980f,
-            exitTargetY = 0f,
-            undoPersistedAction = { id ->
-                repository.undoOperation(id)
-                requestMediaAuthorization(
-                    kind = MediaOperationKind.WRITE,
-                    mediaUris = listOf(target.photo.uri),
-                    isTrashed = false,
-                    target = PendingMediaAuthorizationTarget.PhotoMove(
-                        photo = target.photo,
-                        targetRelativePath = target.originalRelativePath,
-                    ),
-                )
-            },
-        )
-        _message.value = dynamicUiText(result.message)
-        refillPhotoDeckIfNeeded()
     }
 
     private suspend fun commitVideoArchive(target: PendingMediaAuthorizationTarget.VideoArchive) {
-        handledVideoActionMediaIds += target.video.mediaStoreId
-        invalidateVideoDeckLoads()
-        val pendingKeepOperation = removePendingVideoKeep(target.video)
-        val result = repository.moveVideoToFolder(
-            target.video,
-            target.targetRelativePath,
-            writeAuthorized = true,
-        )
-        if (!result.success) {
-            handledVideoActionMediaIds -= target.video.mediaStoreId
-            error(result.message)
-        }
-        try {
-            if (pendingKeepOperation != null) {
-                pendingKeepOperation.await()
-            } else {
-                repository.handleVideoAction(target.video, SwipeAction.Keep)
+        persistVideoAction(target.video, SwipeAction.Keep) {
+            val result = repository.moveVideoToFolder(target.video, target.targetRelativePath, writeAuthorized = true)
+            check(result.success) { result.message }
+            val operationId = try {
+                repository.handleVideoAction(target.video, SwipeAction.Keep).also {
+                    check(it > 0L) { "视频状态已改变，请重新选择" }
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                runCatching {
+                    repository.moveVideoToFolder(target.video, target.originalRelativePath, writeAuthorized = true)
+                }
+                throw error
             }
-        } catch (throwable: Throwable) {
-            runCatching {
-                repository.moveVideoToFolder(
-                    target.video,
-                    target.originalRelativePath,
-                    writeAuthorized = true,
-                )
-            }
-            handledVideoActionMediaIds -= target.video.mediaStoreId
-            throw throwable
+            _message.value = dynamicUiText(result.message)
+            operationId
         }
-        _videoDeck.value = _videoDeck.value.filterNot { it.mediaStoreId == target.video.mediaStoreId }
-        if (pendingKeepOperation == null) _videoSessionActionCount.value += 1
-        _lastVideoAction.value = SwipeAction.Keep
-        _message.value = dynamicUiText(result.message)
-        refillVideoDeckIfNeeded()
     }
 
     private fun requestSystemTrashForPhoto(
         photo: PhotoEntity,
         exitTargetX: Float,
         exitTargetY: Float,
-        affectsDeck: Boolean = true,
+        generation: Long?,
     ) {
         viewModelScope.launch {
             requestMediaAuthorization(
                 kind = MediaOperationKind.TRASH,
-                mediaUris = listOf(photo.uri),
                 isTrashed = true,
-                target = PendingMediaAuthorizationTarget.PhotoSystemTrash(
-                    photo = photo,
-                    exitTargetX = exitTargetX,
-                    exitTargetY = exitTargetY,
-                    affectsDeck = affectsDeck,
-                ),
+                target = PendingMediaAuthorizationTarget.PhotoSystemTrash(photo, exitTargetX, exitTargetY, generation),
             )
         }
     }
@@ -878,35 +1033,12 @@ class KanlemeViewModel @Inject constructor(
     private suspend fun requestSystemTrashForVideo(video: VideoEntity) {
         requestMediaAuthorization(
             kind = MediaOperationKind.TRASH,
-            mediaUris = listOf(video.uri),
+
             isTrashed = true,
             target = PendingMediaAuthorizationTarget.VideoSystemTrash(video),
         )
     }
 
-    private fun requestMediaAuthorizationForPhotoActionWithMove(
-        photo: PhotoEntity,
-        action: SwipeAction,
-        targetRelativePath: String,
-        exitTargetX: Float,
-        exitTargetY: Float,
-    ) {
-        viewModelScope.launch {
-            requestMediaAuthorization(
-                kind = MediaOperationKind.WRITE,
-                mediaUris = listOf(photo.uri),
-                isTrashed = false,
-            target = PendingMediaAuthorizationTarget.PhotoActionWithMove(
-                    photo = photo,
-                    action = action,
-                    targetRelativePath = targetRelativePath,
-                    originalRelativePath = photo.relativePath ?: photo.folderPath,
-                    exitTargetX = exitTargetX,
-                    exitTargetY = exitTargetY,
-                ),
-            )
-        }
-    }
 
     private fun nextRandomSeed(): Long {
         val mixed = (System.currentTimeMillis() * 1_000_003L) xor System.nanoTime() xor ((lastGeneratedRandomSeed + 0x6A09E667F3BCC909L) * 31L)
@@ -976,10 +1108,10 @@ class KanlemeViewModel @Inject constructor(
     }
 
     private fun List<PhotoEntity>.withoutLocalPhotoExclusions(): List<PhotoEntity> =
-        filterNot { it.mediaStoreId in pendingPhotoActionMediaIds || it.mediaStoreId in handledPhotoActionMediaIds }
+        filterNot { it.id in pendingPhotoActionIds || it.id in handledPhotoActionIds }
 
     private fun List<VideoEntity>.withoutLocalVideoExclusions(): List<VideoEntity> =
-        filterNot { it.mediaStoreId in handledVideoActionMediaIds }
+        filterNot { it.id in handledVideoActionIds || it.id in videoKeepCommitIds }
 
     private fun mergeVisiblePhotoDeckWithLoaded(loaded: List<PhotoEntity>): List<PhotoEntity> {
         val currentVisible = _photoDeck.value.withoutLocalPhotoExclusions()
@@ -988,143 +1120,93 @@ class KanlemeViewModel @Inject constructor(
             .take(PHOTO_DECK_LOAD_WINDOW)
     }
 
-    private fun rememberPhotoSessionAction(
-        photo: PhotoEntity,
-        action: SwipeAction,
-        operationId: Deferred<Long>,
-        exitTargetX: Float,
-        exitTargetY: Float,
-        undoPersistedAction: suspend (Long) -> Unit = { id -> repository.undoOperation(id) },
-        affectsDeck: Boolean = true,
-    ) {
-        photoSessionActions.addLast(PhotoSessionAction(photo, action, operationId, exitTargetX, exitTargetY, undoPersistedAction, affectsDeck))
+    private fun updatePhotoBatchSummary() {
+        val committed = photoSessionActions.filter { it.scope != null }
+        val deletions = committed.filter { it.action == SwipeAction.Delete }
+        _photoBatchSummary.value = PhotoBatchSummary(
+            total = committed.size,
+            deleted = deletions.size,
+            deletedBytes = deletions.sumOf { it.photo.size.coerceAtLeast(0L) },
+        )
     }
 
     private fun clearPhotoActionHistory() {
+        photoSessionGeneration += 1
         photoSessionActions.clear()
+        updatePhotoBatchSummary()
         _photoUndoAnimation.value = null
     }
 
-    private fun popPhotoSessionAction(): PhotoSessionAction? =
-        if (photoSessionActions.isEmpty()) null else photoSessionActions.removeLast()
-
-    private fun dropLastPhotoSessionAction(mediaStoreId: Long) {
-        val actions = photoSessionActions.toList()
-        val dropIndex = actions.indexOfLast { it.photo.mediaStoreId == mediaStoreId }
-        if (dropIndex < 0) return
-        photoSessionActions.clear()
-        actions.forEachIndexed { index, action ->
-            if (index != dropIndex) photoSessionActions.addLast(action)
+    private suspend fun restoreCommittedPhotoAction(operationId: Long): Boolean {
+        val snapshot = photoSessionActions.firstOrNull { it.operationId == operationId } ?: return false
+        photoSessionActions.remove(snapshot)
+        updatePhotoBatchSummary()
+        handledPhotoActionIds -= snapshot.photo.id
+        val restored = repository.photoForMediaOperation(snapshot.photo.id)
+        if (snapshot.scope != null && samePhotoDeckScope(snapshot.scope, _photoScope.value) &&
+            restored != null && restored.accessVisible && restored.missingSince == null &&
+            restored.processingStatus == ProcessingStatus.UNPROCESSED
+        ) {
+            invalidatePhotoDeckLoads()
+            _photoDeck.value = (listOf(restored) + _photoDeck.value)
+                .distinctBy { it.id }
+                .take(PHOTO_DECK_LOAD_WINDOW)
+            _photoUndoAnimation.value = PhotoUndoAnimation(
+                mediaStoreId = snapshot.photo.mediaStoreId,
+                action = snapshot.action,
+                fromX = snapshot.exitTargetX,
+                fromY = snapshot.exitTargetY,
+            )
         }
-    }
-
-    private fun hasPhotoSessionAction(operationId: Deferred<Long>): Boolean =
-        photoSessionActions.any { it.operationId === operationId }
-
-    private fun applyOptimisticPhotoAction(photo: PhotoEntity, action: SwipeAction): Boolean {
-        if (photo.mediaStoreId in pendingPhotoActionMediaIds || photo.mediaStoreId in handledPhotoActionMediaIds) return false
-        pendingPhotoActionMediaIds += photo.mediaStoreId
-        handledPhotoActionMediaIds += photo.mediaStoreId
-        _photoDeck.value = _photoDeck.value.filterNot { it.mediaStoreId == photo.mediaStoreId }
-        if (_photoDeck.value.isEmpty()) _photoDeckPreparing.value = true
-        _photoSessionActionCount.value += 1
-        _lastPhotoAction.value = action
+        _message.value = uiText(R.string.message_photo_back_success)
         return true
     }
 
-    private fun rollbackOptimisticPhotoAction(photo: PhotoEntity) {
-        if (photo.mediaStoreId !in pendingPhotoActionMediaIds && photo.mediaStoreId !in handledPhotoActionMediaIds) return
-        pendingPhotoActionMediaIds -= photo.mediaStoreId
-        handledPhotoActionMediaIds -= photo.mediaStoreId
-        dropLastPhotoSessionAction(photo.mediaStoreId)
-        invalidatePhotoDeckLoads()
-        if (_photoDeck.value.none { it.mediaStoreId == photo.mediaStoreId }) {
-            _photoDeck.value = (listOf(photo) + _photoDeck.value)
-                .distinctBy { it.mediaStoreId }
-                .take(PHOTO_DECK_LOAD_WINDOW)
-            photoDeckScope = _photoScope.value
+    private suspend fun persistPhotoAction(
+        photo: PhotoEntity,
+        action: SwipeAction,
+        exitTargetX: Float,
+        exitTargetY: Float,
+        generation: Long?,
+        originalRelativePath: String? = null,
+        save: suspend () -> Long,
+    ) {
+        check(pendingPhotoActionIds.add(photo.id)) { "此照片正在处理中" }
+        val savedScope = _photoScope.value.takeIf { generation != null && generation == photoSessionGeneration }
+        if (savedScope != null) {
+            _photoActionsSaving.value += 1
+            _photoDeck.value = _photoDeck.value.filterNot { it.id == photo.id }
+            if (_photoDeck.value.isEmpty()) _photoDeckPreparing.value = true
         }
-        _photoSessionActionCount.value = (_photoSessionActionCount.value - 1).coerceAtLeast(0)
-    }
-
-    private fun restorePhotoSessionAction(snapshot: PhotoSessionAction) {
-        val photo = snapshot.photo
-        if (!snapshot.affectsDeck) {
-            _lastPhotoAction.value = snapshot.action
-            _message.value = uiText(R.string.message_photo_back_success)
-            return
-        }
-        pendingPhotoActionMediaIds -= photo.mediaStoreId
-        handledPhotoActionMediaIds -= photo.mediaStoreId
-        invalidatePhotoDeckLoads()
-        _photoDeck.value = (listOf(photo) + _photoDeck.value)
-            .distinctBy { it.mediaStoreId }
-            .take(PHOTO_DECK_LOAD_WINDOW)
-        photoDeckScope = _photoScope.value
-        _photoSessionActionCount.value = (_photoSessionActionCount.value - 1).coerceAtLeast(0)
-        _lastPhotoAction.value = snapshot.action
-        _photoUndoAnimation.value = PhotoUndoAnimation(
-            mediaStoreId = photo.mediaStoreId,
-            action = snapshot.action,
-            fromX = snapshot.exitTargetX,
-            fromY = snapshot.exitTargetY,
-        )
-        _message.value = uiText(R.string.message_photo_back_success)
-    }
-
-    private fun persistPhotoSessionUndo(snapshot: PhotoSessionAction) {
-        val mediaStoreId = snapshot.photo.mediaStoreId
-        lateinit var undoJob: Job
-        undoJob = viewModelScope.launch {
-            try {
-                runCatching {
-                    val operationId = snapshot.operationId.await()
-                    if (snapshot.action == SwipeAction.Delete && settings.value.deleteMode == DeleteMode.SYSTEM_TRASH) {
-                        requestMediaAuthorization(
-                            kind = MediaOperationKind.RESTORE,
-                            mediaUris = listOf(snapshot.photo.uri),
-                            isTrashed = false,
-                            target = PendingMediaAuthorizationTarget.UndoOperation(operationId),
-                        )
-                    } else {
-                        snapshot.undoPersistedAction(operationId)
-                    }
-                }
-                    .onFailure { _message.value = it.message?.let(::dynamicUiText) ?: uiText(R.string.message_undo_failed) }
-            } finally {
-                if (photoPersistenceBarriers[mediaStoreId] == undoJob) {
-                    photoPersistenceBarriers -= mediaStoreId
+        try {
+            photoMutationMutex.withLock {
+                val operationId = save()
+                check(operationId > 0L) { "照片状态已改变，请刷新后重试" }
+                handledPhotoActionIds += photo.id
+                if (savedScope != null && generation == photoSessionGeneration || generation == null && photoCleaningSessionActive) {
+                    photoSessionActions.addLast(PhotoSessionAction(
+                        photo, action, operationId, exitTargetX, exitTargetY, savedScope, originalRelativePath,
+                    ))
+                    updatePhotoBatchSummary()
                 }
             }
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            invalidatePhotoDeckLoads()
+            loadPhotoDeck(replaceWithEmpty = true)
+            throw error
+        } finally {
+            pendingPhotoActionIds -= photo.id
+            if (savedScope != null) _photoActionsSaving.value -= 1
         }
-        photoPersistenceBarriers[mediaStoreId] = undoJob
-    }
-
-    private fun persistPhotoAction(photo: PhotoEntity, actionBlock: suspend () -> Long): Deferred<Long> {
-        val priorBarrier = photoPersistenceBarriers[photo.mediaStoreId]
-        return viewModelScope.async {
-            try {
-                priorBarrier?.join()
-                val operationId = actionBlock()
-                refillPhotoDeckIfNeeded()
-                operationId
-            } catch (t: Throwable) {
-                rollbackOptimisticPhotoAction(photo)
-                _message.value = t.message?.let(::dynamicUiText) ?: uiText(R.string.message_undo_failed)
-                throw t
-            } finally {
-                pendingPhotoActionMediaIds -= photo.mediaStoreId
-            }
-        }
+        _photoDeck.value = _photoDeck.value.withoutLocalPhotoExclusions()
+        refillPhotoDeckIfNeeded()
     }
 
     fun finishPhotoCleaningSession() {
         photoCleaningSessionActive = false
-        pendingPhotoActionMediaIds.clear()
         clearPhotoActionHistory()
         clearPhotoDayMemoryWindow()
-        _photoSessionActionCount.value = 0
-        _lastPhotoAction.value = null
         _photoDeck.value = _photoDeck.value.withoutLocalPhotoExclusions()
 
         val scope = _photoScope.value
@@ -1138,7 +1220,6 @@ class KanlemeViewModel @Inject constructor(
             _photoDeckPreviewReady.value = true
         } else {
             if (!_photoDeckPreviewPreparing.value) reloadPhotoDeckPreview(scope)
-            ensurePhotoCleaningQueuePrepared(scope)
         }
     }
 
@@ -1187,21 +1268,13 @@ class KanlemeViewModel @Inject constructor(
     }
 
     fun reloadPhotoDeckPreview(scope: CleaningScope = _photoScope.value) {
-        if (photoCleaningSessionActive) return
-        photoDeckPreviewLoadJob?.cancel()
-        photoDeckPreviewGeneration += 1L
-        photoDeckPreviewScope = null
-        photoDeckPreviewScopeLoaded = false
-        _photoDeckPreviewReady.value = false
-        _photoDeckPreviewPreparing.value = false
-        _photoDeckPreview.value = emptyList()
-        loadPhotoDeckPreview(scope)
+        requestPhotoDeckPreview(scope, reload = true)
     }
 
     private fun requestPhotoDeckPreview(
         scope: CleaningScope = _photoScope.value,
         allowDuringSession: Boolean = false,
-        promoteToDeckWhenReady: Boolean = false,
+        reload: Boolean = false,
     ) {
         if (photoCleaningSessionActive && !allowDuringSession) return
         val requestedScope = ensureRandomSeed(scope.copy(sortOrder = if (scope.sortOrder.isBlank()) "random" else scope.sortOrder))
@@ -1217,24 +1290,9 @@ class KanlemeViewModel @Inject constructor(
             photoDeckPreviewScopeLoaded = false
             _photoDeckPreviewReady.value = false
         }
-        if (photoDeckPreviewScope == requestedScope) {
-            if (
-                photoDeckPreviewScopeLoaded ||
-                (_photoDeckPreviewPreparing.value && !promoteToDeckWhenReady)
-            ) {
-                if (
-                    promoteToDeckWhenReady &&
-                    _photoDeck.value.isEmpty() &&
-                    _photoDeckPreview.value.isNotEmpty() &&
-                    samePhotoDeckScope(_photoScope.value, requestedScope)
-                ) {
-                    _photoDeck.value = _photoDeckPreview.value.take(HOME_PREVIEW_DECK_SIZE)
-                    photoDeckScope = requestedScope
-                    _photoDeckPreparing.value = false
-                }
-                return
-            }
-        }
+        if (!reload && samePhotoDeckScope(photoDeckPreviewScope, requestedScope) &&
+            (photoDeckPreviewScopeLoaded || _photoDeckPreviewPreparing.value)
+        ) return
         _photoScope.value = requestedScope
         photoDeckPreviewScope = requestedScope
         photoDeckPreviewScopeLoaded = false
@@ -1245,17 +1303,20 @@ class KanlemeViewModel @Inject constructor(
         photoDeckPreviewLoadJob = viewModelScope.launch {
             try {
                 val preview = StartupTrace.asyncSection("kanleme.photoPreview.query") {
-                    repository.loadPhotoDeck(homePhotoPreviewLoadScope(requestedScope))
+                    val loadScope = homePhotoPreviewLoadScope(requestedScope)
+                    val prefix = repository.loadPhotoDeck(loadScope, resultLimit = HOME_PREVIEW_DECK_SIZE)
+                    val eligible = prefix.withoutLocalPhotoExclusions().distinctBy { it.mediaStoreId }
+                    if (eligible.size == prefix.size) eligible else {
+                        repository.loadPhotoDeck(loadScope).withoutLocalPhotoExclusions()
+                            .distinctBy { it.mediaStoreId }.take(HOME_PREVIEW_DECK_SIZE)
+                    }
                 }
-                    .withoutLocalPhotoExclusions()
-                    .distinctBy { it.mediaStoreId }
-                    .take(HOME_PREVIEW_DECK_SIZE)
                 if (generation == photoDeckPreviewGeneration) {
                     _photoDeckPreview.value = preview
                     photoDeckPreviewScopeLoaded = true
                     _photoDeckPreviewReady.value = true
                     if (
-                        promoteToDeckWhenReady &&
+                        photoCleaningSessionActive &&
                         preview.isNotEmpty() &&
                         _photoDeck.value.isEmpty() &&
                         samePhotoDeckScope(_photoScope.value, requestedScope)
@@ -1269,11 +1330,6 @@ class KanlemeViewModel @Inject constructor(
                 if (generation == photoDeckPreviewGeneration) _photoDeckPreviewPreparing.value = false
             }
         }
-    }
-
-    fun preparePhotoHomeQueue(scope: CleaningScope = _photoScope.value) {
-        if (photoCleaningSessionActive) return
-        ensurePhotoCleaningQueuePrepared(scope)
     }
 
     fun ensurePhotoCleaningQueuePrepared(scope: CleaningScope = _photoScope.value) {
@@ -1360,15 +1416,17 @@ class KanlemeViewModel @Inject constructor(
         }
     }
 
+    fun ensurePhotoCleaningSession() {
+        if (!photoCleaningSessionActive) startPhotoCleaningSession()
+    }
+
     fun startPhotoCleaningSession() {
+        if (!_organizerScopesReady.value) return
         val base = _photoScope.value
         if (!photoCleaningSessionActive) photoDateModeBeforeSession = base.dateMode
         photoCleaningSessionActive = true
         val session = ensureRandomSeed(base.copy(sortOrder = if (base.sortOrder.isBlank()) "random" else base.sortOrder))
         _photoScope.value = session
-        _photoSessionActionCount.value = 0
-        _lastPhotoAction.value = null
-        pendingPhotoActionMediaIds.clear()
         clearPhotoActionHistory()
         _photoDeck.value = _photoDeck.value.withoutLocalPhotoExclusions()
         if (_photoDeck.value.isNotEmpty() && !samePhotoDeckScope(photoDeckScope, session)) {
@@ -1397,7 +1455,6 @@ class KanlemeViewModel @Inject constructor(
         requestPhotoDeckPreview(
             scope = session,
             allowDuringSession = true,
-            promoteToDeckWhenReady = true,
         )
         val generation = nextPhotoDeckGeneration()
         photoDeckLoadJob = viewModelScope.launch {
@@ -1426,12 +1483,17 @@ class KanlemeViewModel @Inject constructor(
     }
 
     fun startVideoCleaningSession() {
+        if (!_organizerScopesReady.value || videoCleaningSessionActive) return
+        videoCleaningSessionActive = true
+        videoSessionGeneration += 1
+        viewedVideo = null
         val base = _videoScope.value
+        videoDateModeBeforeSession = base.dateMode
         val session = ensureRandomSeed(base.copy(sortOrder = if (base.sortOrder.isBlank()) "random" else base.sortOrder))
         _videoScope.value = session
         _videoSessionActionCount.value = 0
         _lastVideoAction.value = null
-        clearPendingVideoKeeps()
+        _pendingVideoKeeps.value = emptyMap()
         _videoDeck.value = _videoDeck.value.withoutLocalVideoExclusions()
         if (_videoDeck.value.isNotEmpty()) {
             _videoDeckPreparing.value = false
@@ -1488,9 +1550,7 @@ class KanlemeViewModel @Inject constructor(
         val session = _videoScope.value.copy(sortOrder = "random", randomSeed = nextRandomSeed())
         _videoScope.value = session
         _videoDeckPreparing.value = true
-        _videoSessionActionCount.value = 0
-        _lastVideoAction.value = null
-        clearPendingVideoKeeps()
+        viewedVideo = null
         _videoDeck.value = emptyList()
         val generation = nextVideoDeckGeneration()
         videoDeckLoadJob = viewModelScope.launch {
@@ -1620,10 +1680,6 @@ class KanlemeViewModel @Inject constructor(
         loadVideoDeck(_videoScope.value.copy(dateMode = mode, todayInHistory = mode == "today_history"))
     }
 
-    fun resetVideoSessionDateMode() {
-        _videoScope.value = _videoScope.value.copy(dateMode = "all", todayInHistory = false)
-    }
-
     fun setPhotoFolder(path: String?) = viewModelScope.launch {
         settingsRepository.setPhotoFolderPath(path)
         loadPhotoDeck(_photoScope.value.copy(folderPaths = path?.let { setOf(it) } ?: emptySet()), replaceWithEmpty = true)
@@ -1738,207 +1794,134 @@ class KanlemeViewModel @Inject constructor(
     }
 
     fun onPhotoAction(photo: PhotoEntity, action: SwipeAction, exitTargetX: Float, exitTargetY: Float) {
-        onPhotoAction(photo, action, exitTargetX, exitTargetY, systemTrashAuthorized = false)
-    }
-
-    private fun onPhotoAction(
-        photo: PhotoEntity,
-        action: SwipeAction,
-        exitTargetX: Float,
-        exitTargetY: Float,
-        systemTrashAuthorized: Boolean,
-    ) {
-        if (action == SwipeAction.Delete &&
-            settings.value.deleteMode == DeleteMode.SYSTEM_TRASH &&
-            !systemTrashAuthorized
-        ) {
-            requestSystemTrashForPhoto(photo, exitTargetX, exitTargetY)
-            return
-        }
-        if (!applyOptimisticPhotoAction(photo, action)) return
-        val operationId = persistPhotoAction(photo) {
-            repository.handlePhotoAction(photo, action, systemTrashAuthorized)
-        }
-        rememberPhotoSessionAction(photo, action, operationId, exitTargetX, exitTargetY)
-    }
-
-    fun markPhotoForTrashOutsideCleaning(photo: PhotoEntity) = viewModelScope.launch {
-        if (settings.value.deleteMode == DeleteMode.SYSTEM_TRASH) {
-            requestMediaAuthorization(
-                kind = MediaOperationKind.TRASH,
-                mediaUris = listOf(photo.uri),
-                isTrashed = true,
-                target = PendingMediaAuthorizationTarget.PhotoSystemTrash(
-                    photo = photo,
-                    exitTargetX = 0f,
-                    exitTargetY = -920f,
-                    affectsDeck = false,
-                ),
-            )
-            return@launch
-        }
-        val operationId = viewModelScope.async { repository.handlePhotoAction(photo, SwipeAction.Delete) }
-        rememberPhotoSessionAction(
-            photo = photo,
-            action = SwipeAction.Delete,
-            operationId = operationId,
-            exitTargetX = 0f,
-            exitTargetY = -920f,
-            affectsDeck = false,
-        )
-        runCatching { operationId.await() }
-            .onSuccess {
-                if (hasPhotoSessionAction(operationId)) _message.value = dynamicUiText("已加入待删区")
-            }
-            .onFailure {
-                dropLastPhotoSessionAction(photo.mediaStoreId)
-                _message.value = it.message?.let(::dynamicUiText) ?: uiText(R.string.message_undo_failed)
-            }
-    }
-
-    fun onPhotoActionWithOptionalMove(
-        photo: PhotoEntity,
-        action: SwipeAction,
-        targetRelativePath: String?,
-        exitTargetX: Float,
-        exitTargetY: Float,
-    ) {
+        val generation = photoSessionGeneration.takeIf { photoCleaningSessionActive && _photoDeck.value.any { it.id == photo.id } }
+        if (photo.id in pendingPhotoActionIds || generation != null && photo.id in handledPhotoActionIds) return
         if (action == SwipeAction.Delete && settings.value.deleteMode == DeleteMode.SYSTEM_TRASH) {
-            requestSystemTrashForPhoto(photo, exitTargetX, exitTargetY)
+            requestSystemTrashForPhoto(photo, exitTargetX, exitTargetY, generation)
             return
         }
-        if (
-            targetRelativePath != null &&
-            settings.value.autoMoveOnKeepFavorite &&
-            action in setOf(SwipeAction.Keep, SwipeAction.Favorite)
-        ) {
-            requestMediaAuthorizationForPhotoActionWithMove(
-                photo = photo,
-                action = action,
-                targetRelativePath = targetRelativePath,
-                exitTargetX = exitTargetX,
-                exitTargetY = exitTargetY,
-            )
-            return
-        }
-        if (!applyOptimisticPhotoAction(photo, action)) return
-        val operationId = persistPhotoAction(photo) {
-            repository.handlePhotoAction(photo, action)
-        }
-        rememberPhotoSessionAction(photo, action, operationId, exitTargetX, exitTargetY)
-    }
-
-    fun onVideoAction(
-        video: VideoEntity,
-        action: SwipeAction,
-        systemTrashAuthorized: Boolean = false,
-    ) = viewModelScope.launch {
-        if (!videoActionInFlightMediaIds.add(video.mediaStoreId)) return@launch
-        try {
-            if (action == SwipeAction.Delete &&
-                settings.value.deleteMode == DeleteMode.SYSTEM_TRASH &&
-                !systemTrashAuthorized
-            ) {
-                requestSystemTrashForVideo(video)
-                return@launch
-            }
-            handledVideoActionMediaIds += video.mediaStoreId
-            invalidateVideoDeckLoads()
-            val pendingKeepOperation = removePendingVideoKeep(video)
-            _videoDeck.value = _videoDeck.value.filterNot { it.mediaStoreId == video.mediaStoreId }
+        viewModelScope.launch {
             try {
-                if (pendingKeepOperation != null && action == SwipeAction.Keep) {
-                    pendingKeepOperation.await()
-                } else {
-                    pendingKeepOperation?.await()
-                    repository.handleVideoAction(video, action, systemTrashAuthorized)
+                persistPhotoAction(photo, action, exitTargetX, exitTargetY, generation) {
+                    repository.handlePhotoAction(photo, action, appTrashOnly = true)
                 }
-                if (pendingKeepOperation == null || action != SwipeAction.Keep) _videoSessionActionCount.value += 1
-                _lastVideoAction.value = action
-                refillVideoDeckIfNeeded()
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (throwable: Throwable) {
-                handledVideoActionMediaIds -= video.mediaStoreId
-                invalidateVideoDeckLoads()
-                loadVideoDeck()
-                _message.value = throwable.message?.let(::dynamicUiText) ?: uiText(R.string.message_video_action_failed)
+            } catch (error: Exception) {
+                authorizationError(error)
+            }
+        }
+    }
+
+    fun markPhotoForTrashOutsideCleaning(photo: PhotoEntity) {
+        if (settings.value.deleteMode == DeleteMode.SYSTEM_TRASH) {
+            requestSystemTrashForPhoto(photo, 0f, -920f, generation = null)
+            return
+        }
+        viewModelScope.launch {
+            try {
+                persistPhotoAction(photo, SwipeAction.Delete, 0f, -920f, generation = null) {
+                    repository.handlePhotoAction(photo, SwipeAction.Delete, appTrashOnly = true)
+                }
+                _message.value = dynamicUiText("已加入待删区")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                authorizationError(error)
+            }
+        }
+    }
+
+    fun onVideoAction(video: VideoEntity, action: SwipeAction) = viewModelScope.launch {
+        if (video.id in videoActionInFlightIds || video.id in handledVideoActionIds) return@launch
+        if (action == SwipeAction.Delete && settings.value.deleteMode == DeleteMode.SYSTEM_TRASH) {
+            requestSystemTrashForVideo(video)
+            return@launch
+        }
+        try {
+            persistVideoAction(video, action) {
+                repository.handleVideoAction(video, action, appTrashOnly = true)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            _message.value = error.message?.let(::dynamicUiText) ?: uiText(R.string.message_video_action_failed)
+        }
+    }
+
+    private suspend fun persistVideoAction(video: VideoEntity, action: SwipeAction, save: suspend () -> Long) {
+        check(videoActionInFlightIds.add(video.id)) { "此视频正在处理中" }
+        val generation = videoSessionGeneration
+        invalidateVideoDeckLoads()
+        try {
+            check(save() > 0L) { "视频状态已改变，请刷新后重试" }
+            handledVideoActionIds += video.id
+            val wasPending = video.id in _pendingVideoKeeps.value
+            _pendingVideoKeeps.value = _pendingVideoKeeps.value - video.id
+            _videoDeck.value = _videoDeck.value.filterNot { it.id == video.id }
+            _videoDeckPreview.value = _videoDeckPreview.value.filterNot { it.id == video.id }
+            if (videoCleaningSessionActive && videoSessionGeneration == generation) {
+                if (!wasPending) _videoSessionActionCount.value += 1
+                _lastVideoAction.value = action
             }
         } finally {
-            videoActionInFlightMediaIds -= video.mediaStoreId
+            videoActionInFlightIds -= video.id
         }
+        refillVideoDeckIfNeeded()
+    }
+
+    fun setViewedVideo(video: VideoEntity?) {
+        if (videoCleaningSessionActive) viewedVideo = video
     }
 
     fun markVideoPendingKeep(video: VideoEntity) {
-        if (video.processingStatus != com.futureape.kanleme.data.local.ProcessingStatus.UNPROCESSED) return
-        if (_videoDeck.value.none { it.mediaStoreId == video.mediaStoreId }) return
-        val pending = _pendingVideoKeeps.value
-        if (video.mediaStoreId in pending) return
-        _pendingVideoKeeps.value = pending + (video.mediaStoreId to video)
-        handledVideoActionMediaIds += video.mediaStoreId
-        invalidateVideoDeckLoads()
-        pendingVideoKeepOperations[video.mediaStoreId] = viewModelScope.async {
-            repository.handleVideoAction(video, SwipeAction.Keep)
-        }
+        if (!videoCleaningSessionActive || video.processingStatus != ProcessingStatus.UNPROCESSED ||
+            video.id in _pendingVideoKeeps.value || video.id in videoActionInFlightIds ||
+            video.id in handledVideoActionIds || _videoDeck.value.none { it.id == video.id }
+        ) return
+        _pendingVideoKeeps.value = _pendingVideoKeeps.value + (video.id to video)
         _videoSessionActionCount.value += 1
         _lastVideoAction.value = SwipeAction.Keep
     }
 
-    private fun removePendingVideoKeep(video: VideoEntity): Deferred<Long>? {
-        val pending = _pendingVideoKeeps.value
-        if (video.mediaStoreId !in pending) return null
-        _pendingVideoKeeps.value = pending - video.mediaStoreId
-        return pendingVideoKeepOperations.remove(video.mediaStoreId)
-    }
-
-    private fun clearPendingVideoKeeps() {
-        _pendingVideoKeeps.value = emptyMap()
-        pendingVideoKeepOperations.clear()
-    }
-
-    fun undoPendingVideoKeep(): Long? {
-        val pending = _pendingVideoKeeps.value
-        if (pending.isEmpty()) return null
-        val mediaStoreId = pending.keys.last()
-        _pendingVideoKeeps.value = pending - mediaStoreId
-        val pendingKeepOperation = pendingVideoKeepOperations.remove(mediaStoreId)
-        handledVideoActionMediaIds -= mediaStoreId
-        invalidateVideoDeckLoads()
+    fun undoPendingVideoKeep(videoId: Long) {
+        if (videoId !in _pendingVideoKeeps.value) return
+        _pendingVideoKeeps.value = _pendingVideoKeeps.value - videoId
         _videoSessionActionCount.value = (_videoSessionActionCount.value - 1).coerceAtLeast(0)
-        _lastVideoAction.value = SwipeAction.Keep
-        if (pendingKeepOperation != null) {
-            viewModelScope.launch {
-                runCatching {
-                    val operationId = pendingKeepOperation.await()
-                    repository.undoOperation(operationId)
-                }.onFailure {
-                    _message.value = it.message?.let(::dynamicUiText) ?: uiText(R.string.message_undo_failed)
-                }
-            }
-        }
-        return mediaStoreId
     }
 
-    fun finishVideoCleaningSession(currentVideo: VideoEntity?) = viewModelScope.launch {
-        currentVideo?.let { markVideoPendingKeep(it) }
+    fun finishVideoCleaningSession() {
+        if (!videoCleaningSessionActive) return
+        viewedVideo?.let(::markVideoPendingKeep)
+        viewedVideo = null
+        videoCleaningSessionActive = false
         val pending = _pendingVideoKeeps.value
-        if (pending.isEmpty()) return@launch
-        val pendingIds = pending.keys
-        handledVideoActionMediaIds += pendingIds
+        _pendingVideoKeeps.value = emptyMap()
+        videoKeepCommitIds += pending.keys
         invalidateVideoDeckLoads()
-        pendingVideoKeepOperations.values.forEach { operation ->
-            runCatching { operation.await() }
-                .onFailure { _message.value = it.message?.let(::dynamicUiText) ?: uiText(R.string.message_video_action_failed) }
+        _videoDeck.value = emptyList()
+        _videoDeckPreview.value = emptyList()
+        val previousDate = videoDateModeBeforeSession
+        _videoScope.value = _videoScope.value.copy(dateMode = previousDate, todayInHistory = previousDate == "today_history")
+        viewModelScope.launch {
+            try {
+                if (pending.isNotEmpty()) handledVideoActionIds += repository.commitVideoKeeps(pending.values)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _message.value = error.message?.let(::dynamicUiText) ?: uiText(R.string.message_video_action_failed)
+            } finally {
+                videoKeepCommitIds.removeAll(pending.keys)
+            }
+            if (videoCleaningSessionActive) loadVideoDeck() else loadVideoDeckPreview()
         }
-        _videoDeck.value = _videoDeck.value.filterNot { it.mediaStoreId in pendingIds }
-        clearPendingVideoKeeps()
-        refillVideoDeckIfNeeded()
     }
 
     fun undoVideoCleaningAction(): Long? {
-        undoPendingVideoKeep()?.let { mediaStoreId ->
+        _pendingVideoKeeps.value.keys.lastOrNull()?.let { videoId ->
+            undoPendingVideoKeep(videoId)
             _message.value = uiText(R.string.message_back_to_previous_video)
-            return mediaStoreId
+            return videoId
         }
         undoLastAction("video")
         return null
@@ -1947,7 +1930,7 @@ class KanlemeViewModel @Inject constructor(
     fun movePhotoToFolder(photo: PhotoEntity, relativePath: String) = viewModelScope.launch {
         requestMediaAuthorization(
             kind = MediaOperationKind.WRITE,
-            mediaUris = listOf(photo.uri),
+
             isTrashed = false,
             target = PendingMediaAuthorizationTarget.PhotoMove(photo, relativePath),
         )
@@ -1956,7 +1939,7 @@ class KanlemeViewModel @Inject constructor(
     fun moveVideoToFolder(video: VideoEntity, relativePath: String) = viewModelScope.launch {
         requestMediaAuthorization(
             kind = MediaOperationKind.WRITE,
-            mediaUris = listOf(video.uri),
+
             isTrashed = false,
             target = PendingMediaAuthorizationTarget.VideoMove(video, relativePath),
         )
@@ -1969,7 +1952,7 @@ class KanlemeViewModel @Inject constructor(
             check(repository.handleVideoAction(entity, SwipeAction.Delete, appTrashOnly = true) > 0L) {
                 "视频未能移入回收站，请重新扫描后重试"
             }
-            handledVideoActionMediaIds += entity.mediaStoreId
+            handledVideoActionIds += entity.id
             invalidateVideoDeckLoads()
             _videoDeck.value = _videoDeck.value.filterNot { it.mediaStoreId == entity.mediaStoreId }
             _videoDeckPreview.value = _videoDeckPreview.value.filterNot { it.mediaStoreId == entity.mediaStoreId }
@@ -1996,7 +1979,7 @@ class KanlemeViewModel @Inject constructor(
         try {
             val entity = repository.prepareAdvancedVideoAction(video)
             val target = PendingMediaAuthorizationTarget.VideoMove(entity, path, video)
-            requestMediaAuthorization(MediaOperationKind.WRITE, listOf(entity.uri), false, target)
+            requestMediaAuthorization(MediaOperationKind.WRITE, false, target)
             if (_pendingMediaAuthorization.value?.target != target) advancedVideos.finishAction(video.uri)
         } catch (cancelled: CancellationException) {
             advancedVideos.finishAction(video.uri)
@@ -2008,22 +1991,25 @@ class KanlemeViewModel @Inject constructor(
     }
 
     fun archivePhotoToFolder(photo: PhotoEntity, relativePath: String) = viewModelScope.launch {
+        if (!settings.value.autoMoveOnKeepFavorite) return@launch
         requestMediaAuthorization(
             kind = MediaOperationKind.WRITE,
-            mediaUris = listOf(photo.uri),
+
             isTrashed = false,
             target = PendingMediaAuthorizationTarget.PhotoArchive(
                 photo = photo,
                 targetRelativePath = relativePath,
                 originalRelativePath = photo.relativePath ?: photo.folderPath,
+                sessionGeneration = photoSessionGeneration,
             ),
         )
     }
 
     fun archiveVideoToFolder(video: VideoEntity, relativePath: String) = viewModelScope.launch {
+        if (!settings.value.autoMoveOnKeepFavorite) return@launch
         requestMediaAuthorization(
             kind = MediaOperationKind.WRITE,
-            mediaUris = listOf(video.uri),
+
             isTrashed = false,
             target = PendingMediaAuthorizationTarget.VideoArchive(
                 video = video,
@@ -2031,6 +2017,44 @@ class KanlemeViewModel @Inject constructor(
                 originalRelativePath = video.folderPath,
             ),
         )
+    }
+
+    fun similarGroupPhotos(groupId: String, limit: Int = -1) = repository.observeSimilarGroupPhotos(groupId, limit)
+
+    fun chooseSimilarGroupKeeper(groupId: String, photoId: Long) = editSimilarGroup {
+        if (!repository.setSimilarGroupKeeper(groupId, photoId)) {
+            _message.value = uiText(R.string.similar_group_changed)
+        }
+    }
+
+    fun trashSimilarGroupPhotos(groupId: String, keeperId: Long, photoIds: Set<Long>) = editSimilarGroup {
+        val moved = repository.trashSimilarGroupPhotos(groupId, keeperId, photoIds)
+        if (moved == null) {
+            _message.value = uiText(R.string.similar_group_changed)
+        } else {
+            handledPhotoActionIds += moved
+            _photoDeck.value = _photoDeck.value.filterNot { it.id in moved }
+            val previousPreview = _photoDeckPreview.value
+            _photoDeckPreview.value = previousPreview.filterNot { it.id in moved }
+            if (previousPreview.size != _photoDeckPreview.value.size) reloadPhotoDeckPreview()
+            _message.value = uiText(R.string.similar_trash_done, moved.size)
+        }
+    }
+
+    private fun editSimilarGroup(action: suspend () -> Unit) {
+        if (_editingSimilarGroup.value) return
+        _editingSimilarGroup.value = true
+        viewModelScope.launch {
+            try {
+                action()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _message.value = uiText(R.string.similar_edit_failed)
+            } finally {
+                _editingSimilarGroup.value = false
+            }
+        }
     }
 
     fun seedSimilarGroups(limit: Int = 3600) {
@@ -2102,65 +2126,34 @@ class KanlemeViewModel @Inject constructor(
 
     fun restoreTrashItems(items: List<TrashItemEntity>): Job = viewModelScope.launch {
         val distinctItems = items.distinctBy { it.id }
-        if (distinctItems.isEmpty()) return@launch
         val currentBatch = distinctItems.take(MAX_MEDIA_AUTHORIZATION_BATCH)
         val remainingItems = distinctItems.drop(MAX_MEDIA_AUTHORIZATION_BATCH)
-        runCatching { repository.prepareTrashRestore(currentBatch.map { it.id }) }
-            .onSuccess { plan ->
-                when (val authorization = plan.authorization) {
-                    MediaAuthorizationResult.Completed -> {
-                        currentBatch.forEach { repository.restoreTrashItem(it.id) }
-                        restoreTrashItemsToDeck(currentBatch)
-                        if (remainingItems.isNotEmpty()) {
-                            restoreTrashItems(remainingItems)
-                        } else {
-                            _message.value = if (currentBatch.size > 1) {
-                                uiText(R.string.message_trash_all_restored)
-                            } else {
-                                uiText(R.string.message_restore_success)
-                            }
-                        }
-                    }
-                    is MediaAuthorizationResult.NeedsUserConsent -> {
-                        if (mediaOperationTracker.register(authorization.request.operationId)) {
-                            _pendingMediaAuthorization.value = PendingMediaAuthorization(
-                                request = authorization.request,
-                                target = PendingMediaAuthorizationTarget.RestoreTrash(
-                                    ids = currentBatch.map { it.id },
-                                    items = currentBatch,
-                                    remainingItems = remainingItems,
-                                ),
-                            )
-                        } else {
-                            _message.value = uiText(R.string.message_media_authorization_failed)
-                        }
-                    }
-                    is MediaAuthorizationResult.Cancelled -> {
-                        _message.value = uiText(R.string.message_media_authorization_cancelled)
-                    }
-                    is MediaAuthorizationResult.PartialFailure -> {
-                        _message.value = uiText(R.string.message_media_authorization_partial)
-                    }
-                    is MediaAuthorizationResult.Failed -> {
-                        _message.value = dynamicUiText(authorization.reason)
-                    }
-                }
-            }
-            .onFailure { throwable ->
-                _message.value = throwable.message?.let(::dynamicUiText)
-                    ?: uiText(R.string.message_restore_failed)
-            }
+        if (currentBatch.isEmpty()) return@launch
+        submitMediaAuthorization {
+            val plan = repository.prepareTrashRestore(currentBatch.map { it.id })
+            val localItems = currentBatch.filter { it.id in plan.localOnlyTrashIds }
+            localItems.forEach { repository.restoreTrashItem(it.id) }
+            restoreTrashItemsToDeck(localItems)
+            plan.authorization to PendingMediaAuthorizationTarget.RestoreTrash(
+                ids = plan.systemTrashIds,
+                items = currentBatch.filter { it.id in plan.systemTrashIds },
+                remainingItems = remainingItems,
+            )
+        }
     }
 
     fun requestPermanentDelete(items: List<TrashItemEntity>) = viewModelScope.launch {
-        val distinctItems = items.distinctBy { it.id }
-        if (distinctItems.isEmpty()) return@launch
-        requestMediaAuthorization(
-            kind = MediaOperationKind.PERMANENT_DELETE,
-            mediaUris = distinctItems.map { it.uri },
-            isTrashed = false,
-            target = PendingMediaAuthorizationTarget.PermanentDelete(distinctItems.map { it.id }),
-        )
+        requestPermanentDeleteIds(items.map { it.id }.distinct())
+    }
+
+    private suspend fun requestPermanentDeleteIds(ids: List<Long>) {
+        val batch = ids.take(MAX_MEDIA_AUTHORIZATION_BATCH)
+        if (batch.isEmpty()) return
+        submitMediaAuthorization {
+            repository.preparePermanentDelete(batch) to PendingMediaAuthorizationTarget.PermanentDelete(
+                batch, ids.drop(MAX_MEDIA_AUTHORIZATION_BATCH),
+            )
+        }
     }
 
     fun restoreAllTrash() {
@@ -2168,70 +2161,44 @@ class KanlemeViewModel @Inject constructor(
     }
 
     private fun restoreTrashItemsToDeck(items: List<TrashItemEntity>) {
-        val photoMediaStoreIds = items
-            .filter { it.mediaType != "video" }
-            .map { it.mediaStoreId }
-            .toSet()
-        if (photoMediaStoreIds.isNotEmpty()) {
-            pendingPhotoActionMediaIds.removeAll(photoMediaStoreIds)
-            handledPhotoActionMediaIds.removeAll(photoMediaStoreIds)
+        val photoIds = items.filter { it.mediaType != "video" }.map { it.mediaId }.toSet()
+        if (photoIds.isNotEmpty()) {
+            handledPhotoActionIds.removeAll(photoIds)
+            photoSessionActions.removeAll { it.photo.id in photoIds && it.action == SwipeAction.Delete }
+            updatePhotoBatchSummary()
             invalidatePhotoDeckLoads()
             loadPhotoDeck()
         }
 
-        val videoMediaStoreIds = items
-            .filter { it.mediaType == "video" }
-            .map { it.mediaStoreId }
-            .toSet()
-        if (videoMediaStoreIds.isNotEmpty()) {
-            handledVideoActionMediaIds.removeAll(videoMediaStoreIds)
-            _pendingVideoKeeps.value = _pendingVideoKeeps.value - videoMediaStoreIds
-            videoMediaStoreIds.forEach { pendingVideoKeepOperations.remove(it) }
+        val videoIds = items.filter { it.mediaType == "video" }.map { it.mediaId }.toSet()
+        if (videoIds.isNotEmpty()) {
+            handledVideoActionIds.removeAll(videoIds)
             invalidateVideoDeckLoads()
             loadVideoDeck()
         }
     }
 
     fun undoLastAction(mediaType: String? = null) = viewModelScope.launch {
-        val authorization = runCatching { repository.createUndoAuthorizationRequest(mediaType) }
-            .getOrElse { throwable ->
-                _message.value = throwable.message?.let(::dynamicUiText) ?: uiText(R.string.message_undo_failed)
-                return@launch
+        submitMediaAuthorization {
+            val plan = repository.prepareUndoOperation(mediaType = mediaType)
+            val id = plan.operationId ?: run {
+                applyUndoLastActionResult(mediaType, false)
+                return@submitMediaAuthorization null
             }
-        when (authorization) {
-            MediaAuthorizationResult.Completed -> {
-                runCatching { repository.undoLastAction(mediaType) }
-                    .onSuccess { ok -> applyUndoLastActionResult(mediaType, ok) }
-                    .onFailure { _message.value = it.message?.let(::dynamicUiText) ?: uiText(R.string.message_undo_failed) }
-            }
-            is MediaAuthorizationResult.NeedsUserConsent -> {
-                if (mediaOperationTracker.register(authorization.request.operationId)) {
-                    _pendingMediaAuthorization.value = PendingMediaAuthorization(
-                        request = authorization.request,
-                        target = PendingMediaAuthorizationTarget.UndoLastAction(mediaType),
-                    )
-                } else {
-                    _message.value = uiText(R.string.message_media_authorization_failed)
-                }
-            }
-            is MediaAuthorizationResult.Cancelled -> _message.value = uiText(R.string.message_media_authorization_cancelled)
-            is MediaAuthorizationResult.PartialFailure -> _message.value = uiText(R.string.message_media_authorization_partial)
-            is MediaAuthorizationResult.Failed -> _message.value = dynamicUiText(authorization.reason)
+            plan.authorization to PendingMediaAuthorizationTarget.UndoOperation(id, mediaType)
         }
     }
 
     private fun applyUndoLastActionResult(mediaType: String?, ok: Boolean) {
         if (ok) {
             if (mediaType == null || mediaType == "photo") {
-                pendingPhotoActionMediaIds.clear()
-                handledPhotoActionMediaIds.clear()
+                handledPhotoActionIds.clear()
                 clearPhotoActionHistory()
                 invalidatePhotoDeckLoads()
                 loadPhotoDeck()
             }
             if (mediaType == null || mediaType == "video") {
-                handledVideoActionMediaIds.clear()
-                clearPendingVideoKeeps()
+                handledVideoActionIds.clear()
                 invalidateVideoDeckLoads()
                 loadVideoDeck()
             }
@@ -2239,14 +2206,27 @@ class KanlemeViewModel @Inject constructor(
         _message.value = if (ok) uiText(R.string.message_undo_success) else uiText(R.string.message_undo_empty)
     }
 
-    fun undoPhotoCleaningAction() {
-        val snapshot = popPhotoSessionAction()
-        if (snapshot == null) {
-            _message.value = uiText(R.string.message_photo_undo_empty)
-            return
+    fun undoPhotoCleaningAction(batchOnly: Boolean = false) = viewModelScope.launch {
+        submitMediaAuthorization {
+            val snapshot = photoMutationMutex.withLock { photoSessionActions.lastOrNull { !batchOnly || it.scope != null } } ?: run {
+                _message.value = uiText(R.string.message_photo_undo_empty)
+                return@submitMediaAuthorization null
+            }
+            val plan = repository.prepareUndoOperation(operationId = snapshot.operationId)
+            if (plan.operationId == null) {
+                _message.value = uiText(R.string.message_undo_empty)
+                return@submitMediaAuthorization null
+            }
+            val path = snapshot.originalRelativePath
+            if (path != null) {
+                val live = livePhoto(snapshot.photo) ?: error("照片已更改或当前权限无法访问")
+                val result = if (live.relativePath == path) MediaAuthorizationResult.Completed else
+                    repository.createMediaAuthorizationRequest(MediaOperationKind.WRITE, listOf(live.identity.uri))
+                result to PendingMediaAuthorizationTarget.UndoPhotoArchive(snapshot.photo, snapshot.operationId, path)
+            } else {
+                plan.authorization to PendingMediaAuthorizationTarget.UndoOperation(snapshot.operationId, "photo")
+            }
         }
-        restorePhotoSessionAction(snapshot)
-        persistPhotoSessionUndo(snapshot)
     }
 
     fun buildAnnualReport(year: Int = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)) = viewModelScope.launch {
@@ -2335,7 +2315,7 @@ class KanlemeViewModel @Inject constructor(
             check(repository.handlePhotoAction(entity, SwipeAction.Delete, appTrashOnly = true) > 0L) {
                 "照片未能移入回收站，请重新扫描后重试"
             }
-            handledPhotoActionMediaIds += entity.mediaStoreId
+            handledPhotoActionIds += entity.id
             invalidatePhotoDeckLoads()
             _photoDeck.value = _photoDeck.value.filterNot { it.mediaStoreId == entity.mediaStoreId }
             _photoDeckPreview.value = _photoDeckPreview.value.filterNot { it.mediaStoreId == entity.mediaStoreId }
@@ -2362,7 +2342,7 @@ class KanlemeViewModel @Inject constructor(
         try {
             val entity = repository.prepareAdvancedPhotoAction(photo)
             val target = PendingMediaAuthorizationTarget.PhotoMove(entity, path, photo)
-            requestMediaAuthorization(MediaOperationKind.WRITE, listOf(entity.uri), false, target)
+            requestMediaAuthorization(MediaOperationKind.WRITE, false, target)
             if (_pendingMediaAuthorization.value?.target != target) advancedPhotos.finishAction(photo.uri)
         } catch (cancelled: CancellationException) {
             advancedPhotos.finishAction(photo.uri)
@@ -2428,7 +2408,18 @@ class KanlemeViewModel @Inject constructor(
 
     fun setImmersiveBackground(value: Boolean) = viewModelScope.launch { settingsRepository.setImmersiveBackground(value) }
 
-    fun setPhotoFocusMode(value: Boolean) = viewModelScope.launch { settingsRepository.setPhotoFocusMode(value) }
+    fun togglePhotoFocusMode() {
+        val value = !(requestedPhotoFocusMode.value ?: settings.value.photoFocusMode)
+        requestedPhotoFocusMode.value = value
+        photoFocusWrite?.cancel()
+        photoFocusWrite = viewModelScope.launch {
+            try {
+                settingsRepository.setPhotoFocusMode(value)
+            } catch (_: java.io.IOException) {
+                requestedPhotoFocusMode.value = null
+            }
+        }
+    }
     fun setPhotoShowTopBar(value: Boolean) = viewModelScope.launch { settingsRepository.setPhotoShowTopBar(value) }
     fun setPhotoShowFilterChips(value: Boolean) = viewModelScope.launch { settingsRepository.setPhotoShowFilterChips(value) }
     fun setPhotoShowFolderChips(value: Boolean) = viewModelScope.launch { settingsRepository.setPhotoShowFolderChips(value) }
@@ -2442,7 +2433,17 @@ class KanlemeViewModel @Inject constructor(
     fun setVideoShowFolderChips(value: Boolean) = viewModelScope.launch { settingsRepository.setVideoShowFolderChips(value) }
     fun setVideoShowProgressBar(value: Boolean) = viewModelScope.launch { settingsRepository.setVideoShowProgressBar(value) }
     fun setVideoShowShuffleButton(value: Boolean) = viewModelScope.launch { settingsRepository.setVideoShowShuffleButton(value) }
-    fun setVideoChromeVisible(value: Boolean) = viewModelScope.launch { settingsRepository.setVideoChromeVisible(value) }
+    fun setVideoChromeVisible(value: Boolean) {
+        requestedVideoChrome.value = value
+        videoChromeWrite?.cancel()
+        videoChromeWrite = viewModelScope.launch {
+            try {
+                settingsRepository.setVideoChromeVisible(value)
+            } catch (_: java.io.IOException) {
+                requestedVideoChrome.value = null
+            }
+        }
+    }
 
     fun markPhotoGuideShown() = viewModelScope.launch { settingsRepository.setPhotoGuideShown(true) }
     fun markVideoGuideShown() = viewModelScope.launch { settingsRepository.setVideoGuideShown(true) }

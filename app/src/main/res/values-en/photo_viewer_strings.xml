@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="viewer_photo_details">Photo details</string>
+    <string name="viewer_date_taken">Date taken</string>
+    <string name="viewer_photo_favorited">Photo favorited</string>
+    <string name="viewer_photo_unavailable">This photo couldn’t be loaded</string>
+    <string name="viewer_retry_photo">Reload</string>
+    <string name="viewer_hide_controls">Hide viewer controls</string>
+    <string name="viewer_show_controls">Show viewer controls</string>
+    <string name="viewer_exif_loading">Reading EXIF from the original photo…</string>
+    <string name="viewer_exif_empty">This photo has no readable EXIF data.</string>
+    <string name="viewer_exif_unavailable">Unable to read EXIF from the original photo.</string>
+</resources>

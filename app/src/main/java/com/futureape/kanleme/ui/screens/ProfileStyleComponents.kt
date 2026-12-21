@@ -62,7 +62,7 @@ internal fun ProfileDarkPage(
                 )
             )
     ) {
-        AdaptiveCenter(maxWidth = 760.dp) {
+        AdaptiveCenter {
             content()
         }
     }

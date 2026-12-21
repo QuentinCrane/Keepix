@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -18,10 +20,30 @@ fun AdaptiveCenter(
     content: @Composable () -> Unit,
 ) {
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        Box(Modifier.fillMaxWidth().widthIn(max = maxWidth)) {
+        Box(Modifier.widthIn(max = maxWidth).fillMaxWidth()) {
             content()
         }
     }
+}
+
+internal val PrimaryRailSpace = 92.dp
+
+// Use window dimensions for navigation and the remaining content width for each screen.
+internal fun usesNavigationRail(width: Dp, height: Dp): Boolean =
+    width >= 600.dp && (height >= 480.dp || (width >= 840.dp && height >= 360.dp))
+
+@Composable
+internal fun windowUsesNavigationRail(): Boolean {
+    val window = LocalWindowInfo.current.containerSize
+    return with(LocalDensity.current) { usesNavigationRail(window.width.toDp(), window.height.toDp()) }
+}
+
+internal fun useSideControls(width: Dp, height: Dp): Boolean =
+    (width >= 560.dp && height < 420.dp) || (width >= 800.dp && width >= height)
+
+internal fun favoriteColumnOptions(contentWidth: Dp): Pair<Int, Int> {
+    val dense = ((contentWidth + 10.dp) / 140.dp).toInt().coerceIn(3, 8)
+    return (dense * 2 / 3) to dense
 }
 
 @Composable

@@ -14,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,8 +23,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -40,6 +43,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.DisplayMode
@@ -55,7 +59,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -74,7 +77,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.futureape.kanleme.data.repository.SwipeAction
 import com.futureape.kanleme.data.repository.PhotoDateRange
+import com.futureape.kanleme.data.settings.ThemeMode
 import com.futureape.kanleme.R
+import com.futureape.kanleme.ui.navigation.DarkSystemBars
+import com.futureape.kanleme.ui.theme.KanlemeTheme
 import com.futureape.kanleme.ui.util.formatSize
 import java.time.Instant
 import java.time.LocalDate
@@ -159,19 +165,22 @@ fun OrganizerDatePickerAnimatedOverlay(
     onDismiss: () -> Unit,
     allowCustomRange: Boolean = false,
 ) {
-    MorphOverlay(
-        visible = visible,
-        modifier = Modifier.fillMaxSize(),
-        background = MaterialTheme.colorScheme.background,
-        onDismiss = onDismiss,
-    ) {
-        OrganizerDatePickerOverlay(
-            title = title,
-            currentMode = currentMode,
-            onApply = onApply,
+    KanlemeTheme(themeMode = ThemeMode.DARK) {
+        MorphOverlay(
+            visible = visible,
+            modifier = Modifier.fillMaxSize(),
+            background = MaterialTheme.colorScheme.background,
             onDismiss = onDismiss,
-            allowCustomRange = allowCustomRange,
-        )
+        ) {
+            DarkSystemBars()
+            OrganizerDatePickerOverlay(
+                title = title,
+                currentMode = currentMode,
+                onApply = onApply,
+                onDismiss = onDismiss,
+                allowCustomRange = allowCustomRange,
+            )
+        }
     }
 }
 
@@ -191,7 +200,7 @@ fun OrganizerDatePickerOverlay(
     val lastYear = maxOf(currentYear, initialYear, existingRange?.endInclusive?.year ?: currentYear)
     val firstYear = if (allowCustomRange) PhotoDateRange.MIN_YEAR else minOf(currentYear - 14, initialYear)
     var selectedYear by rememberSaveable(currentMode) { mutableIntStateOf(initialYear.coerceIn(firstYear, lastYear)) }
-    val selectedMonths = remember(currentMode) { mutableStateListOf<String>().apply { addAll(parseMonths(currentMode)) } }
+    var selectedMonths by rememberSaveable(currentMode) { mutableStateOf(parseMonths(currentMode)) }
     val years = remember(firstYear, lastYear) { (lastYear downTo firstYear).toList() }
     val yearGridState = rememberLazyGridState(initialFirstVisibleItemIndex = ((lastYear - selectedYear) / 4) * 4)
     val months = remember { (1..12).toList() }
@@ -202,183 +211,197 @@ fun OrganizerDatePickerOverlay(
         color = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onBackground,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+            val split = maxWidth >= 740.dp && maxWidth >= maxHeight
+            val yearHeight = (maxHeight * 0.33f).coerceIn(108.dp, 246.dp)
+            Column(
+                Modifier.widthIn(max = if (split) 1040.dp else 720.dp).fillMaxSize()
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
             ) {
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.a11y_back))
-                }
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
-                    Text(
-                        organizerDateModeLabel(currentMode),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                TextButton(onClick = { onApply("all"); onDismiss() }) {
-                    Text(stringResource(R.string.photo_filter_all))
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    stringResource(R.string.organizer_select_year),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-                if (allowCustomRange) {
-                    TextButton(onClick = { showCustomRange = true }) {
-                        Text(stringResource(R.string.organizer_date_range))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.a11y_back))
+                    }
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
+                        Text(
+                            organizerDateModeLabel(currentMode),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    TextButton(onClick = { onApply("all"); onDismiss() }) {
+                        Text(stringResource(R.string.photo_filter_all))
                     }
                 }
-            }
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
-                state = yearGridState,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(188.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                items(years) { year ->
-                    val selected = year == selectedYear
-                    Surface(
-                        modifier = Modifier.combinedClickable(
-                            onClick = { selectedYear = year },
-                            onLongClick = {
-                                selectedYear = year
-                                val monthsInYear = (1..12).map { monthToken(year, it) }
-                                if (selectedMonths.any { it in monthsInYear }) {
-                                    selectedMonths.removeAll(monthsInYear.toSet())
-                                } else {
-                                    selectedMonths.addAll(monthsInYear.filterNot { it in selectedMonths })
-                                }
-                            },
-                        ),
-                        shape = RoundedCornerShape(18.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.26f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.10f)),
-                    ) {
-                        Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
-                            Text(year.toString(), fontWeight = if (selected) FontWeight.Black else FontWeight.SemiBold)
-                        }
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 22.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column {
-                    Text(
-                        stringResource(R.string.organizer_date_year, selectedYear),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Black,
-                    )
-                    Text(
-                        if (selectedMonths.isEmpty()) {
-                            stringResource(R.string.organizer_month_selection_hint)
-                        } else {
-                            stringResource(R.string.organizer_selected_months, selectedMonths.size)
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                TextButton(onClick = { onApply("y:" + selectedYear); onDismiss() }) {
-                    Text(stringResource(R.string.organizer_full_year))
-                }
-            }
-
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                items(months) { month ->
-                    val token = monthToken(selectedYear, month)
-                    val selected = token in selectedMonths
-                    Surface(
-                        modifier = Modifier.combinedClickable(
-                            onClick = {
-                                if (selectedMonths.isEmpty()) {
-                                    onApply("ym:" + token)
-                                    onDismiss()
-                                } else if (selected) {
-                                    selectedMonths.remove(token)
-                                } else {
-                                    selectedMonths.add(token)
-                                }
-                            },
-                            onLongClick = {
-                                if (selected) selectedMonths.remove(token) else selectedMonths.add(token)
-                            },
-                        ),
-                        shape = RoundedCornerShape(22.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.30f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.10f)),
-                    ) {
+                val yearPicker: @Composable (Modifier) -> Unit = { modifier ->
+                    Column(modifier) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(70.dp)
-                                .padding(horizontal = 14.dp),
+                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                stringResource(R.string.organizer_month_label, month),
+                                stringResource(R.string.organizer_select_year),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                             )
-                            if (selected) {
-                                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary) {
-                                    Icon(
-                                        Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        modifier = Modifier.padding(4.dp),
-                                        tint = MaterialTheme.colorScheme.onPrimary,
-                                    )
+                            if (allowCustomRange) {
+                                TextButton(onClick = { showCustomRange = true }) {
+                                    Text(stringResource(R.string.organizer_date_range))
+                                }
+                            }
+                        }
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(4),
+                            state = yearGridState,
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            items(years) { year ->
+                                val selected = year == selectedYear
+                                Surface(
+                                    modifier = Modifier.combinedClickable(
+                                        onClick = { selectedYear = year },
+                                        onLongClick = {
+                                            selectedYear = year
+                                            val monthsInYear = (1..12).map { monthToken(year, it) }
+                                            if (selectedMonths.any { it in monthsInYear }) {
+                                                selectedMonths = selectedMonths - monthsInYear.toSet()
+                                            } else {
+                                                selectedMonths = selectedMonths + monthsInYear
+                                            }
+                                        },
+                                    ),
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.26f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.10f)),
+                                ) {
+                                    Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
+                                        Text(year.toString(), fontWeight = if (selected) FontWeight.Black else FontWeight.SemiBold)
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
+                val monthPicker: @Composable (Modifier) -> Unit = { modifier ->
+                    Column(modifier) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column {
+                                Text(
+                                    stringResource(R.string.organizer_date_year, selectedYear),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Black,
+                                )
+                                Text(
+                                    if (selectedMonths.isEmpty()) {
+                                        stringResource(R.string.organizer_month_selection_hint)
+                                    } else {
+                                        stringResource(R.string.organizer_selected_months, selectedMonths.size)
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(onClick = { onApply("y:" + selectedYear); onDismiss() }) {
+                                Text(stringResource(R.string.organizer_full_year))
+                            }
+                        }
 
-            Button(
-                onClick = {
-                    val sorted = selectedMonths.distinct().sorted()
-                    if (sorted.isNotEmpty()) onApply("multiym:" + sorted.joinToString(",")) else onApply("all")
-                    onDismiss()
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp, bottom = 12.dp),
-                enabled = selectedMonths.isNotEmpty(),
-            ) {
-                Text(stringResource(R.string.organizer_confirm_months))
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(3),
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            items(months) { month ->
+                                val token = monthToken(selectedYear, month)
+                                val selected = token in selectedMonths
+                                Surface(
+                                    modifier = Modifier.combinedClickable(
+                                        onClick = {
+                                            if (selectedMonths.isEmpty()) {
+                                                onApply("ym:" + token)
+                                                onDismiss()
+                                            } else if (selected) {
+                                                selectedMonths = selectedMonths - token
+                                            } else {
+                                                selectedMonths = selectedMonths + token
+                                            }
+                                        },
+                                        onLongClick = {
+                                            selectedMonths = if (selected) selectedMonths - token else selectedMonths + token
+                                        },
+                                    ),
+                                    shape = RoundedCornerShape(22.dp),
+                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.30f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.10f)),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(70.dp)
+                                            .padding(horizontal = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            stringResource(R.string.organizer_month_label, month),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        if (selected) {
+                                            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary) {
+                                                Icon(
+                                                    Icons.Rounded.Check,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.padding(4.dp),
+                                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (split) {
+                    Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                        yearPicker(Modifier.weight(1f))
+                        monthPicker(Modifier.weight(1.15f))
+                    }
+                } else {
+                    yearPicker(Modifier.height(yearHeight))
+                    monthPicker(Modifier.weight(1f))
+                }
+                Button(
+                    onClick = {
+                        val sorted = selectedMonths.distinct().sorted()
+                        if (sorted.isNotEmpty()) onApply("multiym:" + sorted.joinToString(",")) else onApply("all")
+                        onDismiss()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp, bottom = 12.dp),
+                    enabled = selectedMonths.isNotEmpty(),
+                ) {
+                    Text(stringResource(R.string.organizer_confirm_months))
+                }
             }
         }
     }
@@ -418,8 +441,11 @@ private fun OrganizerPhotoDateRangeDialog(
     )
     val start = state.selectedStartDateMillis?.utcDate()
     val end = state.selectedEndDateMillis?.utcDate()
+    val colors = DatePickerDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     DatePickerDialog(
         onDismissRequest = onDismiss,
+        colors = colors,
+        tonalElevation = 0.dp,
         confirmButton = {
             TextButton(
                 enabled = start != null && end != null && start <= end,
@@ -432,6 +458,7 @@ private fun OrganizerPhotoDateRangeDialog(
     ) {
         DateRangePicker(
             state = state,
+            colors = colors,
             title = {
                 Text(
                     stringResource(R.string.organizer_date_range),
@@ -476,8 +503,10 @@ fun OrganizerFolderPickerOverlay(
         ) {
             Column(
                 modifier = Modifier
+                    .wrapContentWidth(Alignment.CenterHorizontally)
+                    .widthIn(max = 760.dp)
                     .fillMaxSize()
-                    .statusBarsPadding()
+                    .safeDrawingPadding()
                     .padding(horizontal = 18.dp, vertical = 8.dp),
             ) {
                 Row(

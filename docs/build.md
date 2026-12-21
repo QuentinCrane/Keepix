@@ -2,7 +2,7 @@
 
 使用 JDK 17 和 Android SDK 37.1，可通过 Android Studio 或项目自带的 Gradle Wrapper 构建。Windows 使用 `gradlew.bat`，macOS / Linux 使用 `./gradlew`。
 
-当前应用版本为 `2.3.5`，`versionCode` 为 `61`，`minSdk = 30`，`compileSdk = 37.1`，`targetSdk = 36`。
+当前应用版本为 `2.3.6`，`versionCode` 为 `62`，`minSdk = 30`，`compileSdk = 37.1`，`targetSdk = 36`。
 
 ## 常用命令
 

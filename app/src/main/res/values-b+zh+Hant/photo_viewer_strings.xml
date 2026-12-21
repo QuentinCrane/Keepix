@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="viewer_photo_details">照片詳細資料</string>
+    <string name="viewer_date_taken">拍攝時間</string>
+    <string name="viewer_photo_favorited">已收藏</string>
+    <string name="viewer_photo_unavailable">無法讀取這張照片</string>
+    <string name="viewer_retry_photo">重新載入</string>
+    <string name="viewer_hide_controls">隱藏檢視控制項</string>
+    <string name="viewer_show_controls">顯示檢視控制項</string>
+    <string name="viewer_exif_loading">正在讀取原始照片的 EXIF 資訊…</string>
+    <string name="viewer_exif_empty">這張照片沒有可讀取的 EXIF 資訊。</string>
+    <string name="viewer_exif_unavailable">無法讀取原始照片的 EXIF 資訊。</string>
+</resources>

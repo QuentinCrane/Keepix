@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="similar_review_title">Similar photo cleanup</string>
+    <string name="similar_review_description">Compare similar photos and choose one to keep</string>
+    <string name="similar_review_group_title">Compare photos</string>
+    <string name="similar_review_group_count">%1$d groups to review</string>
+    <string name="similar_expand_group">Expand to compare</string>
+    <string name="similar_keeper">Keep this photo</string>
+    <string name="similar_choose_keeper">Set as keeper</string>
+    <string name="similar_mark_for_trash">Select %1$s to move to trash</string>
+    <string name="similar_selected_for_trash">%1$d selected</string>
+    <string name="similar_photo_count">%1$d photos</string>
+    <string name="similar_move_selected">Move to trash</string>
+    <string name="similar_confirm_trash_title">Move selected photos to trash?</string>
+    <string name="similar_confirm_trash_body">You can restore the %1$d selected photos from the app trash.</string>
+    <string name="similar_trash_done">Moved %1$d photos to trash</string>
+    <string name="similar_group_changed">This group changed. Select your photos again.</string>
+    <string name="similar_edit_failed">Could not update this group. Try again.</string>
+    <string name="similar_review_empty_body">Matching photos are stacked with the recommended photo on top.</string>
+    <string name="similar_choose_keeper_named">Keep %1$s</string>
+</resources>

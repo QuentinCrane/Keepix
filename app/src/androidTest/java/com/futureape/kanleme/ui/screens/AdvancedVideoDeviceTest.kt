@@ -1,12 +1,16 @@
 package com.futureape.kanleme.ui.screens
 
+import android.Manifest
 import android.content.ContentValues
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.inspector.WindowInspector
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.SideEffect
@@ -19,6 +23,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.rule.GrantPermissionRule
 import com.futureape.kanleme.MainActivity
 import com.futureape.kanleme.R
 import com.futureape.kanleme.data.media.*
@@ -51,7 +56,13 @@ import kotlin.system.measureNanoTime
 @androidx.annotation.OptIn(UnstableApi::class)
 class AdvancedVideoDeviceTest {
     @get:Rule(order = 0) val hiltRule = HiltAndroidRule(this)
-    @get:Rule(order = 1) val composeRule = createAndroidComposeRule<MainActivity>()
+    @get:Rule(order = 1)
+    val mediaPermissionRule: GrantPermissionRule = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        GrantPermissionRule.grant(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_IMAGES)
+    } else {
+        GrantPermissionRule.grant(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+    @get:Rule(order = 2) val composeRule = createAndroidComposeRule<MainActivity>()
     @Inject lateinit var scanner: AdvancedVideoScanner
     @Inject lateinit var repository: AppRepository
     @Inject lateinit var settingsRepository: AppSettingsRepository
@@ -62,15 +73,6 @@ class AdvancedVideoDeviceTest {
     private lateinit var viewModel: KanlemeViewModel
     private lateinit var originalDeleteMode: DeleteMode
     private fun label(res: Int) = context.getString(res)
-
-    private fun grantMediaReadAccess() {
-        val permissions = if (android.os.Build.VERSION.SDK_INT >= 33) {
-            listOf("android.permission.READ_MEDIA_VIDEO", "android.permission.READ_MEDIA_IMAGES")
-        } else listOf("android.permission.READ_EXTERNAL_STORAGE")
-        permissions.forEach { permission ->
-            instrumentation.uiAutomation.executeShellCommand("pm grant " + context.packageName + " " + permission).close()
-        }
-    }
 
     @Before fun prepare() {
         hiltRule.inject()
@@ -131,7 +133,11 @@ class AdvancedVideoDeviceTest {
         assertTrue(entered)
         screenshot("me-advanced-entry")
         composeRule.activity.setContent {
-            KanlemeTheme(themeMode = ThemeMode.LIGHT) { AdvancedFeaturesScreen({}, {}, {}, {}, {}) }
+            KanlemeTheme(themeMode = ThemeMode.LIGHT) {
+                AdvancedFeaturesScreen(
+                    onBack = {}, onPhotos = {}, onSimilar = {}, onVideos = {}, onRandomVideos = {}, onLicenses = {},
+                )
+            }
         }
         composeRule.onNodeWithText(label(R.string.advanced_photo_title)).assertIsDisplayed()
         screenshot("advanced-hub")
@@ -223,10 +229,75 @@ class AdvancedVideoDeviceTest {
         composeRule.onNodeWithText(label(R.string.advanced_filter)).performClick()
         composeRule.onNodeWithText(label(R.string.advanced_resolution)).assertIsDisplayed()
         screenshot("video-filters")
+        composeRule.onNodeWithText(label(R.string.advanced_dur_short)).assertDoesNotExist()
+        composeRule.onNodeWithText(label(R.string.advanced_duration)).performClick()
+        composeRule.onNodeWithText(label(R.string.advanced_dur_short)).performClick()
+        composeRule.onNodeWithText(label(R.string.advanced_apply)).performClick()
+        composeRule.runOnIdle { assertEquals(VideoDuration.SHORT, viewModel.advancedVideos.filter.value.duration) }
+    }
+
+    @Test fun videoSurfaceSeeksOnEitherSideAndRestoresTheSelectedSpeedAfterAHold() {
+        insertVideo("Movies/kanleme-advanced/gestures/", "gesture-playback.mp4")
+        showVideos()
+        composeRule.onNodeWithText(label(R.string.advanced_scan)).performClick()
+        composeRule.waitUntil(10_000) { ::viewModel.isInitialized && viewModel.advancedVideos.state.value.hasScanned }
+        composeRule.onNodeWithText("gesture-playback.mp4").performScrollTo().performClick()
+        composeRule.waitUntil(10_000) {
+            instrumentation.runOnMainSyncValue { (currentPlayerView()?.player?.duration ?: 0L) > 0L }
+        }
+        val playerView = instrumentation.runOnMainSyncValue { requireNotNull(currentPlayerView()) }
+        val player = instrumentation.runOnMainSyncValue {
+            requireNotNull(playerView.player).apply {
+                repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
+                setPlaybackSpeed(1.5f)
+                seekTo(0L)
+                play()
+            }
+        }
+        fun sendTouch(action: Int, fraction: Float, down: Long, time: Long) {
+            val event = MotionEvent.obtain(down, time, action, playerView.width * fraction, playerView.height * 0.26f, 0)
+            try { playerView.dispatchTouchEvent(event) } finally { event.recycle() }
+        }
+
+        composeRule.waitUntil(5_000) { instrumentation.runOnMainSyncValue { playerView.isControllerFullyVisible } }
+        SystemClock.sleep(5_500)
+        assertTrue(instrumentation.runOnMainSyncValue { playerView.isControllerFullyVisible })
+        fun tapSurface() = instrumentation.runOnMainSync {
+            val now = SystemClock.uptimeMillis()
+            sendTouch(MotionEvent.ACTION_DOWN, 0.50f, now, now)
+            sendTouch(MotionEvent.ACTION_UP, 0.50f, now, now + 25)
+        }
+        tapSurface()
+        composeRule.waitUntil(5_000) { instrumentation.runOnMainSyncValue { !playerView.isControllerFullyVisible } }
+        tapSurface()
+        composeRule.waitUntil(5_000) { instrumentation.runOnMainSyncValue { playerView.isControllerFullyVisible } }
+
+        val started = SystemClock.uptimeMillis()
+        instrumentation.runOnMainSync { sendTouch(MotionEvent.ACTION_DOWN, 0.15f, started, started) }
+        composeRule.waitUntil(4_000) { instrumentation.runOnMainSyncValue { player.playbackParameters.speed == 2f } }
+        instrumentation.runOnMainSync {
+            sendTouch(MotionEvent.ACTION_UP, 0.15f, started, SystemClock.uptimeMillis())
+            assertEquals(1.5f, player.playbackParameters.speed, 0f)
+            player.pause()
+        }
+
+        fun doubleTap(fraction: Float) = instrumentation.runOnMainSync {
+            val now = SystemClock.uptimeMillis()
+            sendTouch(MotionEvent.ACTION_DOWN, fraction, now, now)
+            sendTouch(MotionEvent.ACTION_UP, fraction, now, now + 25)
+            sendTouch(MotionEvent.ACTION_DOWN, fraction, now + 100, now + 100)
+            sendTouch(MotionEvent.ACTION_UP, fraction, now + 100, now + 125)
+        }
+        instrumentation.runOnMainSync { player.seekTo(player.duration / 2) }
+        doubleTap(0.86f)
+        composeRule.waitUntil(5_000) { instrumentation.runOnMainSyncValue { player.currentPosition >= player.duration - 100 } }
+        instrumentation.runOnMainSync { player.seekTo(player.duration / 2) }
+        doubleTap(0.14f)
+        composeRule.waitUntil(5_000) { instrumentation.runOnMainSyncValue { player.currentPosition < 100L } }
+        instrumentation.runOnMainSync { assertFalse(player.playWhenReady) }
     }
 
     @Test fun playerAdvancesAndReleasesOnCloseAndBackground() {
-        grantMediaReadAccess()
         insertVideo("Movies/kanleme-advanced/playback/", "advanced-playback.mp4")
         showVideos()
         composeRule.onNodeWithText(label(R.string.advanced_scan)).performClick()
@@ -256,7 +327,6 @@ class AdvancedVideoDeviceTest {
     @Test fun manualRotationRestoresPlaybackAndThePreviousActivityOrientation() {
         val originalOnboarding = runBlocking { settingsRepository.settings.first().onboardingShown }
         try {
-            grantMediaReadAccess()
             runBlocking { settingsRepository.setOnboardingShown(true) }
             insertVideo("Movies/RotationTest/", "rotation-test.mp4")
             composeRule.waitUntil(30_000) {
@@ -313,16 +383,24 @@ class AdvancedVideoDeviceTest {
     }
 
     @Test fun filteredVideosCanBeBrowsedWithoutReturningToTheList() {
-        grantMediaReadAccess()
         insertVideo("Movies/AdjacentTest/", "adjacent-test-a.mp4")
         insertVideo("Movies/AdjacentTest/", "adjacent-test-b.mp4")
         showVideos()
         composeRule.onNodeWithText(label(R.string.advanced_scan)).performClick()
         composeRule.waitUntil(30_000) { ::viewModel.isInitialized && viewModel.advancedVideos.state.value.hasScanned }
-        composeRule.onNodeWithText(label(R.string.advanced_search)).performTextInput("adjacent-test")
-        composeRule.waitUntil(30_000) { viewModel.advancedVideos.results.value.videos.size == 2 }
+        val query = "adjacent-test"
+        composeRule.onNodeWithText(label(R.string.advanced_search)).performTextInput(query)
+        composeRule.waitUntil(30_000) {
+            val results = viewModel.advancedVideos.results.value
+            results.filter.query == query && results.videos.size == 2
+        }
         val ordered = viewModel.advancedVideos.results.value.videos
-        composeRule.onNodeWithText(ordered.first().name).performScrollTo().performClick()
+        composeRule.runOnIdle {
+            composeRule.activity.window.insetsController?.hide(WindowInsets.Type.ime())
+        }
+        val firstVideo = hasText(ordered.first().name)
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(firstVideo)
+        composeRule.onNode(firstVideo).performClick()
         composeRule.waitUntil(30_000) { instrumentation.runOnMainSyncValue { currentPlayerView()?.player != null } }
         composeRule.onNodeWithText(label(R.string.advanced_mute)).performClick()
         composeRule.onNodeWithText(label(R.string.random_video_next)).performClick()
@@ -425,14 +503,23 @@ class AdvancedVideoDeviceTest {
         assertTrue(clickNativeText("Allow", "ALLOW", "允许"))
         screenshot("video-system-folder-selected")
         composeRule.waitUntil(10_000) { viewModel.pendingMediaAuthorization.value != null }
-        composeRule.runOnIdle { viewModel.onMediaAuthorizationResult(false) }
-        assertTrue(viewModel.advancedVideos.state.value.busyUris.isEmpty())
+        val cancelledId = requireNotNull(viewModel.pendingMediaAuthorization.value).operationId
+        assertTrue(viewModel.launchMediaAuthorization(cancelledId, isReady = { true }) {})
+        composeRule.runOnIdle { viewModel.onMediaAuthorizationResult(cancelledId, approved = false) }
+        composeRule.waitUntil(10_000) {
+            viewModel.pendingMediaAuthorization.value == null && viewModel.advancedVideos.state.value.busyUris.isEmpty()
+        }
         assertEquals(original, viewModel.advancedVideos.state.value.videos.single().folder.relativePath)
         composeRule.runOnIdle { viewModel.moveAdvancedVideo(video, target) }
         composeRule.waitUntil(10_000) { viewModel.pendingMediaAuthorization.value != null }
         // The fixture is owned by the tested app. Simulate the shell's approval callback,
         // then verify the same repository MediaStore update used after real user consent.
-        composeRule.runOnIdle { viewModel.onMediaAuthorizationResult(true) }
+        val approvedId = requireNotNull(viewModel.pendingMediaAuthorization.value).operationId
+        assertTrue(viewModel.launchMediaAuthorization(approvedId, isReady = { true }) {})
+        composeRule.runOnIdle { viewModel.onMediaAuthorizationResult(cancelledId, approved = true) }
+        composeRule.waitForIdle()
+        assertEquals(approvedId, viewModel.pendingMediaAuthorization.value?.operationId)
+        composeRule.runOnIdle { viewModel.onMediaAuthorizationResult(approvedId, approved = true) }
         composeRule.waitUntil(10_000) { viewModel.advancedVideos.state.value.busyUris.isEmpty() }
         context.contentResolver.query(Uri.parse(video.uri), arrayOf(MediaStore.Video.Media.RELATIVE_PATH), null, null, null)!!.use {
             assertTrue(it.moveToFirst()); assertEquals(target, it.getString(0))

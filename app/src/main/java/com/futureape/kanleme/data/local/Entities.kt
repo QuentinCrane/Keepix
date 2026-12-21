@@ -75,6 +75,9 @@ data class PhotoEntity(
     @ColumnInfo(name = "delete_error") val deleteError: String? = null,
     @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(name = "identity_epoch") val identityEpoch: String? = null,
+    @ColumnInfo(name = "generation_added") val generationAdded: Long? = null,
+    @ColumnInfo(name = "access_visible", defaultValue = "1") val accessVisible: Boolean = true,
 )
 
 @Entity(
@@ -120,6 +123,9 @@ data class VideoEntity(
     @ColumnInfo(name = "delete_error") val deleteError: String? = null,
     @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(name = "identity_epoch") val identityEpoch: String? = null,
+    @ColumnInfo(name = "generation_added") val generationAdded: Long? = null,
+    @ColumnInfo(name = "access_visible", defaultValue = "1") val accessVisible: Boolean = true,
 )
 
 @Entity(
@@ -182,6 +188,8 @@ data class TrashItemEntity(
     @ColumnInfo(name = "trashed_at") val trashedAt: Long,
     @ColumnInfo(name = "auto_delete_at") val autoDeleteAt: Long,
     @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(name = "system_trash", defaultValue = "0") val systemTrash: Boolean = false,
+    @ColumnInfo(name = "system_expires_at") val systemExpiresAt: Long? = null,
 ) {
     /** Legacy column name; this timestamp is only a local review reminder, never an auto-delete trigger. */
     val reviewDueAt: Long

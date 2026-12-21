@@ -13,6 +13,7 @@ import coil3.fetch.Fetcher
 import coil3.fetch.ImageFetchResult
 import coil3.key.Keyer
 import coil3.request.Options
+import com.futureape.kanleme.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -55,7 +56,9 @@ class LocalMediaThumbnailFetcher private constructor(
         lock.withLock {
             permits.withPermit {
                 val cached = if (options.diskCachePolicy.readEnabled) readCached() else null
-                val bitmap = cached ?: bounded(load(options.context, data)).also { LocalThumbnailMetrics.generated.incrementAndGet() }
+                val bitmap = cached ?: bounded(load(options.context, data)).also {
+                    if (BuildConfig.DEBUG) LocalThumbnailMetrics.generated.incrementAndGet()
+                }
                 try {
                     currentCoroutineContext().ensureActive()
                     if (cached == null && options.diskCachePolicy.writeEnabled) writeCached(bitmap)
@@ -95,7 +98,7 @@ class LocalMediaThumbnailFetcher private constructor(
             else BitmapFactory.decodeFile(path)
         }
         if (bitmap == null) diskCache.remove(data.diskKey)
-        else LocalThumbnailMetrics.diskHits.incrementAndGet()
+        else if (BuildConfig.DEBUG) LocalThumbnailMetrics.diskHits.incrementAndGet()
         return bitmap
     }
 

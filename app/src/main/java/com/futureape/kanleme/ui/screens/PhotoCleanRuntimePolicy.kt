@@ -16,7 +16,6 @@ data class PhotoCleanRuntimePolicy(
     val showImmersiveBackground: Boolean,
     val animateEntry: Boolean,
     val showDiagnostics: Boolean,
-    val prefetchCount: Int,
 )
 
 fun AppSettings.toPhotoCleanRuntimePolicy(): PhotoCleanRuntimePolicy = when (photoCleanMode) {
@@ -24,18 +23,15 @@ fun AppSettings.toPhotoCleanRuntimePolicy(): PhotoCleanRuntimePolicy = when (pho
         showImmersiveBackground = immersiveBackground,
         animateEntry = true,
         showDiagnostics = false,
-        prefetchCount = 3,
     )
     PhotoCleanMode.DIAGNOSTIC -> PhotoCleanRuntimePolicy(
         showImmersiveBackground = immersiveBackground,
         animateEntry = true,
         showDiagnostics = true,
-        prefetchCount = 3,
     )
     PhotoCleanMode.PERFORMANCE -> PhotoCleanRuntimePolicy(
         showImmersiveBackground = false,
         animateEntry = false,
         showDiagnostics = false,
-        prefetchCount = 1,
     )
 }

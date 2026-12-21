@@ -26,7 +26,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayCircle
-import androidx.compose.material3.AssistChip
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -124,8 +126,8 @@ fun TimelineScreen(
         } else if (showingVideos) {
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AssistChip(onClick = {}, label = { Text(stringResource(R.string.timeline_count_items, videos.size)) })
-                    AssistChip(onClick = {}, label = { Text(stringResource(R.string.timeline_count_days, groupedVideos.size)) })
+                    TimelineCountLabel(stringResource(R.string.timeline_count_items, videos.size))
+                    TimelineCountLabel(stringResource(R.string.timeline_count_days, groupedVideos.size))
                 }
             }
             groupedVideos.forEach { (title, dayVideos) ->
@@ -157,8 +159,8 @@ fun TimelineScreen(
         } else {
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AssistChip(onClick = {}, label = { Text(stringResource(R.string.timeline_count_photos, photos.size)) })
-                    AssistChip(onClick = {}, label = { Text(stringResource(R.string.timeline_count_days, groupedPhotos.size)) })
+                    TimelineCountLabel(stringResource(R.string.timeline_count_photos, photos.size))
+                    TimelineCountLabel(stringResource(R.string.timeline_count_days, groupedPhotos.size))
                 }
             }
             groupedPhotos.forEach { (title, dayPhotos) ->
@@ -256,6 +258,22 @@ private fun TimelineThumb(
                     .align(Alignment.BottomStart)
                     .padding(6.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun TimelineCountLabel(text: String) {
+    Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+        Surface(
+            shape = MaterialTheme.shapes.small,
+            color = androidx.compose.ui.graphics.Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        ) {
+            Box(Modifier.heightIn(min = 32.dp).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                Text(text, style = MaterialTheme.typography.labelLarge)
+            }
         }
     }
 }

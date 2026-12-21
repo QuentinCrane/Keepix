@@ -5,7 +5,7 @@ import android.util.Log
 import java.io.File
 import kotlin.concurrent.thread
 
-const val IMAGE_DISK_CACHE_MAX_BYTES = 128L * 1024L * 1024L
+const val IMAGE_DISK_CACHE_MAX_BYTES = 64L * 1024L * 1024L
 const val MOTION_PREVIEW_CACHE_MAX_BYTES = 24L * 1024L * 1024L
 private const val DAILY_REPORT_CACHE_MAX_BYTES = 4L * 1024L * 1024L
 

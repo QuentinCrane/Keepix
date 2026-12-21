@@ -37,7 +37,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Movie
@@ -72,7 +71,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -109,11 +107,19 @@ private fun AdvancedVideoContent(viewModel: KanlemeViewModel, onBack: () -> Unit
     var viewingUri by rememberSaveable { mutableStateOf<String?>(null) }
     var deletingUri by rememberSaveable { mutableStateOf<String?>(null) }
     var gridView by rememberSaveable { mutableStateOf(false) }
-    var firstResume by remember { mutableStateOf(true) }
+    fun updateAccess() {
+        val latest = MediaAccessSnapshot.current(context)
+        if (latest.key != access.key) {
+            viewingUri = null
+            AdvancedVideoThumbnails.clear()
+            library.invalidateAccess()
+        } else if (!latest.canReadVideos && latest.canReadSelectedVisualMedia) {
+            library.revalidateLimitedAccess()
+        }
+        access = latest
+    }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        access = MediaAccessSnapshot.current(context)
-        AdvancedVideoThumbnails.clear()
-        library.invalidateAccess()
+        updateAccess()
     }
     val requestAccess = {
         val permissions = if (Build.VERSION.SDK_INT >= 34) arrayOf(
@@ -153,16 +159,7 @@ private fun AdvancedVideoContent(viewModel: KanlemeViewModel, onBack: () -> Unit
             if (clear) AdvancedVideoThumbnails.clear()
         }
     }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        val latest = MediaAccessSnapshot.current(context)
-        if (!firstResume && (latest.key != access.key || (!latest.canReadVideos && latest.canReadSelectedVisualMedia))) {
-            viewingUri = null
-            AdvancedVideoThumbnails.clear()
-            library.invalidateAccess()
-        }
-        access = latest
-        firstResume = false
-    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { updateAccess() }
 
     AdvancedPage(
         title = stringResource(R.string.advanced_video_title),
@@ -502,72 +499,45 @@ private fun VideoFolderSheet(
 @Composable
 private fun VideoFilterSheet(initial: AdvancedVideoFilter, onDismiss: () -> Unit, onApply: (AdvancedVideoFilter) -> Unit) {
     var draft by remember { mutableStateOf(initial) }
-    fun mib(value: Long?): String = value?.let { java.math.BigDecimal(it).divide(java.math.BigDecimal(1_048_576)).stripTrailingZeros().toPlainString() }.orEmpty()
-    var minSize by remember { mutableStateOf(mib(initial.size.minBytes)) }
-    var maxSize by remember { mutableStateOf(mib(initial.size.maxBytes)) }
+    var minSize by rememberSaveable { mutableStateOf(sizeInMebibytes(initial.size.minBytes)) }
+    var maxSize by rememberSaveable { mutableStateOf(sizeInMebibytes(initial.size.maxBytes)) }
     val range = remember(minSize, maxSize) { VideoSizeRange.parse(minSize, maxSize) }
-    AdvancedSheet(onDismiss = onDismiss) {
-        Column(Modifier.fillMaxWidth().heightIn(max = 680.dp).padding(horizontal = 22.dp)) {
-            AdvancedSectionHeading(stringResource(R.string.advanced_filter))
-            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                item {
-                    VideoChoices(R.string.advanced_resolution, VideoResolution.entries, draft.resolution) { draft = draft.copy(resolution = it) }
-                    Text(stringResource(R.string.advanced_resolution_note), style = MaterialTheme.typography.bodySmall)
-                    VideoChoices(R.string.advanced_bitrate_quality, VideoBitrateBand.entries, draft.bitrateBand) {
-                        draft = draft.copy(bitrateBand = it)
-                    }
-                    Text(stringResource(R.string.advanced_bitrate_note), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                item {
-                    Text(stringResource(R.string.advanced_size), style = MaterialTheme.typography.titleMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(minSize, { minSize = it }, Modifier.weight(1f), singleLine = true,
-                            isError = range.isFailure, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            label = { Text(stringResource(R.string.advanced_size_min)) }, shape = RoundedCornerShape(16.dp))
-                        OutlinedTextField(maxSize, { maxSize = it }, Modifier.weight(1f), singleLine = true,
-                            isError = range.isFailure, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            label = { Text(stringResource(R.string.advanced_size_max)) }, shape = RoundedCornerShape(16.dp))
-                    }
-                    Text(stringResource(if (range.isFailure) R.string.advanced_size_error else R.string.advanced_size_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (range.isFailure) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                    SizePresets(minSize, maxSize) { min, max -> minSize = min; maxSize = max }
-                }
-                item { VideoChoices(R.string.advanced_duration, VideoDuration.entries, draft.duration) { draft = draft.copy(duration = it) } }
-                item { VideoChoices(R.string.advanced_orientation, VideoOrientation.entries, draft.orientation) { draft = draft.copy(orientation = it) } }
-                item { VideoChoices(R.string.advanced_format, VideoFormat.entries, draft.format) { draft = draft.copy(format = it) } }
-                item { VideoChoices(R.string.advanced_date, VideoDate.entries, draft.date) { draft = draft.copy(date = it) } }
-                item { VideoChoices(R.string.advanced_sort, VideoSort.entries, draft.sort) { draft = draft.copy(sort = it) } }
+    AdvancedFilterSheet(
+        onDismiss = onDismiss,
+        onReset = { draft = AdvancedVideoFilter(query = initial.query); minSize = ""; maxSize = "" },
+        onApply = { range.getOrNull()?.let { onApply(draft.copy(size = it)) } },
+        sizeValid = range.isSuccess,
+    ) { expanded ->
+        AdvancedFilterChoice(R.string.advanced_sort, VideoSort.entries, draft.sort, expanded, { videoFilterLabel(it) }) {
+            draft = draft.copy(sort = it)
+        }
+        AdvancedFilterGroup(R.string.advanced_filter_general) {
+            AdvancedFilterChoice(R.string.advanced_duration, VideoDuration.entries, draft.duration, expanded, { videoFilterLabel(it) }) {
+                draft = draft.copy(duration = it)
             }
-            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = { draft = AdvancedVideoFilter(query = initial.query); minSize = ""; maxSize = "" }) { Text(stringResource(R.string.advanced_reset)) }
-                Button(onClick = { range.getOrNull()?.let { onApply(draft.copy(size = it)) } }, enabled = range.isSuccess) { Text(stringResource(R.string.advanced_apply)) }
+            AdvancedFilterChoice(R.string.advanced_date, VideoDate.entries, draft.date, expanded, { videoFilterLabel(it) }) {
+                draft = draft.copy(date = it)
+            }
+            AdvancedFilterSize(minSize, maxSize, range.isSuccess, expanded) { min, max ->
+                minSize = min
+                maxSize = max
             }
         }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SizePresets(min: String, max: String, onSelect: (String, String) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        listOf(Triple("", "", R.string.advanced_all), Triple("", "100", R.string.advanced_size_small),
-            Triple("500", "", R.string.advanced_size_large), Triple("1024", "", R.string.advanced_size_huge)).forEach {
-            FilterChip(min == it.first && max == it.second, { onSelect(it.first, it.second) }, label = { Text(stringResource(it.third)) }, shape = RoundedCornerShape(999.dp))
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun <T : Enum<T>> VideoChoices(titleRes: Int, values: List<T>, selected: T, onSelect: (T) -> Unit) {
-    Text(stringResource(titleRes), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(bottom = 2.dp))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        values.forEach { value ->
-            val label = videoFilterLabel(value)
-            FilterChip(value == selected, { onSelect(value) }, label = { Text(label) }, shape = RoundedCornerShape(999.dp))
+        AdvancedFilterGroup(R.string.advanced_filter_specs) {
+            AdvancedFilterChoice(
+                R.string.advanced_resolution, VideoResolution.entries, draft.resolution, expanded,
+                { videoFilterLabel(it) }, note = R.string.advanced_resolution_note,
+            ) { draft = draft.copy(resolution = it) }
+            AdvancedFilterChoice(R.string.advanced_orientation, VideoOrientation.entries, draft.orientation, expanded, { videoFilterLabel(it) }) {
+                draft = draft.copy(orientation = it)
+            }
+            AdvancedFilterChoice(R.string.advanced_format, VideoFormat.entries, draft.format, expanded, { videoFilterLabel(it) }) {
+                draft = draft.copy(format = it)
+            }
+            AdvancedFilterChoice(
+                R.string.advanced_bitrate_quality, VideoBitrateBand.entries, draft.bitrateBand, expanded,
+                { videoFilterLabel(it) }, note = R.string.advanced_bitrate_note,
+            ) { draft = draft.copy(bitrateBand = it) }
         }
     }
 }
